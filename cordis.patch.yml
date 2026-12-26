@@ -1,0 +1,32 @@
+# dsh-prompt-optimizer bundle patch
+# 安装时由 `dsh plugin --profile <profile> add <dir>` 自动应用。
+# ★ 按实际环境修改：若修改下方 id / name，必须同步修改 package.json 的 name，
+#   以及 scripts/install.ps1、scripts/install.sh 中的 PLUGIN_ID。
+# ★ 不要在 profile 自身的 cordis.patch.yml 中重复声明同一个 id。
+- insert:
+    - id: dsh-prompt-optimizer
+      name: dsh-prompt-optimizer
+      config:
+        # ★ 开关：false 时停用优化路由与对话内入口
+        enabled: true
+        # ★ 单次待优化提示词的最大字符数
+        maxPromptChars: 8000
+        # ★ 上下文回溯条数 / 单条截断 / 总字符预算
+        maxContextMessages: 12
+        maxMessageChars: 1200
+        maxContextChars: 8000
+        # ★ 模型输出 token 上限与单次请求超时（毫秒）
+        maxOutputTokens: 2048
+        timeoutMs: 45000
+        # ★ 固定模型路由（一般留空，跟随当前会话模型；填写时 provider 与 model 必须成对）
+        provider: ''
+        model: ''
+        # ★ 模型路由优先级：session = 当前会话 > 默认模型 > 固定配置；config = 固定配置优先
+        routePriority: session
+        # ★ 推理强度：auto = 不降级（与当前助手一致，默认）；
+        #   可选 low / medium / high / lowest 或模型支持的具体 effort id（仅用于提速降本）
+        reasoningEffort: auto
+        # ★ 自定义系统提示词（留空使用内置的提示词工程改写标准；填写后整体替换内置标准）
+        systemPrompt: ''
+        # ★ 调试日志开关
+        log: false

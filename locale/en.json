@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Prompt optimizer",
+    "description": "Optimizes a selected prompt, a sent user message, or the composer draft in the conversation, using recent user and assistant text as context. The result stays above the composer: fill the draft, copy it, or roll back applied replacements one at a time. Each optimization makes one extra model request to the session's current model (or a fixed provider/model from settings). Disabling the plugin removes its panel and route.",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "_comment": "参数清单与默认值参考。实际生效配置在 cordis.patch.yml 的 config 节点；scripts/verify.mjs 会核对本表中的所有键是否齐全。",
+  "enabled": true,
+  "maxPromptChars": 8000,
+  "maxContextMessages": 12,
+  "maxMessageChars": 1200,
+  "maxContextChars": 8000,
+  "maxOutputTokens": 2048,
+  "timeoutMs": 45000,
+  "provider": "",
+  "model": "",
+  "routePriority": "session",
+  "reasoningEffort": "auto",
+  "systemPrompt": "",
+  "log": false
+}

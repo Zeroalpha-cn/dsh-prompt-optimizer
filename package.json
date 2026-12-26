@@ -1,0 +1,73 @@
+{
+  "name": "dsh-prompt-optimizer",
+  "version": "1.2.3",
+  "type": "module",
+  "description": "In-chat, context-aware prompt optimizer for DeepSeek Harness (dsh): selection or specified prompt, result shown inside the conversation, replace / copy / rollback.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Zeroalpha-cn/dsh-prompt-optimizer.git"
+  },
+  "homepage": "https://github.com/Zeroalpha-cn/dsh-prompt-optimizer#readme",
+  "bugs": {
+    "url": "https://github.com/Zeroalpha-cn/dsh-prompt-optimizer/issues"
+  },
+  "engines": {
+    "node": ">=22.19.0",
+    "dsh": ">=0.3.0-rc.5 <0.4.0"
+  },
+  "dependencies": {},
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "config",
+    "scripts",
+    "tools",
+    "locale",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "INSTALL.md",
+    "REPLACE-GUIDE.md",
+    "ENV-CHECKLIST.md"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check lib/optimizer.js && node --check client.js",
+    "test": "node tools/smoke.mjs",
+    "verify": "node scripts/verify.mjs"
+  },
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "cordis",
+    "prompt",
+    "optimization"
+  ],
+  "dsh": {
+    "category": "extension",
+    "displayName": "对话内提示词优化",
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "meta": {
+    "title": "对话内提示词优化",
+    "description": "选中或指定提示词后按当前对话上下文优化，结果直接在对话窗口内展示，支持一键替换、复制与回退。"
+  }
+}
