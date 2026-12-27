@@ -78,7 +78,7 @@ npm run check && npm test && npm run verify
 - **推理强度不降级**（`reasoningEffort: auto`），保证优化质量；若嫌慢，可在 `cordis.patch.yml` 改为 `low` 或 `lowest`。
 - **模型跟随当前会话**（`routePriority: session`），需要固定模型时设 `routePriority: config` 并成对填写 `provider` / `model`。
 - **上下文仅取最近 12 条真实用户/助手文本**，不写入会话日志；可通过 `maxContextMessages` 等参数调整。
-- **优化标准**写在 `lib/optimizer.js` 的 `SYSTEM_PROMPT` 与用户侧改写模板（提示词工程范式，对齐 WorkBuddy enhance-prompt），也可在 `cordis.patch.yml` 的 `systemPrompt` 中整体覆盖。
+- **优化标准**写在 `lib/optimizer.js` 的 `SYSTEM_PROMPT` 与用户侧改写模板中，也可在 `cordis.patch.yml` 的 `systemPrompt` 中整体覆盖。
 
 修改 `cordis.patch.yml` 后需重启 dsh 生效（不需要重新安装）。
 

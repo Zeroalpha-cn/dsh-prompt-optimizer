@@ -473,7 +473,7 @@ window.__ModuleLoader__.load({
       h('path', { d: 'M 433 79 L 368 198 L 314 144 Z', fill: 'currentColor' }));
     }
 
-    /** 输入区左侧的 WorkBuddy 风格圆形图标按钮。 */
+    /** 输入区左侧的圆形提示词优化图标按钮。 */
     function ComposerOptimizeAction({ sessionId, useInput }) {
       useEffect(() => { ensureStyles(); }, []);
       const draft = useInput(s => s.draft);

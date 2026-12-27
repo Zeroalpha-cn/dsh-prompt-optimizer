@@ -1,6 +1,6 @@
 # 按实际环境修改清单（★）
 
-本交付包默认对齐当前环境：`dsh` 桌面版、`desktop` profile、`0.3.0-rc.5+`、Node `>=22.19.0`。
+本交付包默认对齐当前环境：`dsh` 桌面版、`desktop` profile、`0.3.0-rc.5` 或 `0.4.0-rc.1`、Node `>=22.19.0`。
 跨机器或换 profile 安装前，请按下面顺序逐项核对标 ★ 的内容；未标 ★ 的通常无需改动。
 
 ---
@@ -54,7 +54,7 @@
 | `routePriority` | `session` | 默认跟随当前会话模型（与当前助手一致）；需要强制固定模型时改 `config` |
 | `provider` / `model` | 空 | 仅当 `routePriority: config` 时成对填写；只填一半会被忽略并记日志 |
 | `reasoningEffort` | `auto` | **默认不降级推理强度**，保证优化质量；只有在追求速度/成本时才改 `low` / `medium` / `high` / `lowest` 或模型支持的具体 effort id |
-| `systemPrompt` | 空 | 留空使用内置的提示词工程改写标准（对齐 WorkBuddy）；填写后整体替换内置标准（支持多行 YAML 字符串） |
+| `systemPrompt` | 空 | 留空使用内置的提示词工程改写标准；填写后整体替换内置标准（支持多行 YAML 字符串） |
 | `maxPromptChars` | `8000` | 单次待优化提示词字符上限 |
 | `maxContextMessages` | `12` | 回溯上下文消息条数，设 `0` 可完全关闭上下文 |
 | `maxMessageChars` | `1200` | 单条上下文截断长度 |
