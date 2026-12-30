@@ -1,6 +1,6 @@
-# dsh-prompt-optimizer · 对话内提示词优化（v1.3.0）
+# dsh-prompt-optimizer · 对话内提示词优化（v1.3.1）
 
-GitHub 仓库：<https://github.com/Zeroalpha-cn/dsh-prompt-optimizer> · [下载 v1.3.0 安装包](https://github.com/Zeroalpha-cn/dsh-prompt-optimizer/releases/download/v1.3.0/dsh-prompt-optimizer-1.3.0.zip)
+GitHub 仓库：<https://github.com/Zeroalpha-cn/dsh-prompt-optimizer> · [下载 v1.3.1 安装包](https://github.com/Zeroalpha-cn/dsh-prompt-optimizer/releases/download/v1.3.1/dsh-prompt-optimizer-1.3.1.zip)
 
 > 安装前请先看 [INSTALL.md](./INSTALL.md)。
 
@@ -34,12 +34,14 @@ GitHub 仓库：<https://github.com/Zeroalpha-cn/dsh-prompt-optimizer> · [下�
 | 用户消息 →「优化」 | 消息操作行 | 优化该条历史提示词 |
 | 输入区 → 圆形图标按钮（悬停「优化提示词」） | 输入框左侧工具行 | 打开指定面板：可编辑/粘贴任意提示词，或选择最近用户消息，再点「按上下文优化」 |
 
-结果卡片浮在输入区上方（仍在对话窗口内）：
+优化窗口浮在输入区上方（仍在对话窗口内），顶部显示「提示词优化」和当前状态（指定提示词／优化中／已完成／失败），右上角可关闭。优化结果卡片：
 - 正文**仅含优化后的提示词**；
 - **替换原提示词**：写入当前输入框草稿（不改写已发送消息）；
 - **复制优化结果** / **复制原提示词**；
 - **回退**：恢复替换前的草稿，可逐次回退（保留最近 20 次记录，页面刷新后清空）；
-- **关闭**：收起卡片，不改动任何内容。
+- **发送后自动收起**：消息或命令成功发送后，优化窗口自动关闭；发送失败、命令报错或你只是手动清空草稿时会保留，避免丢失结果。
+
+输入区开头已经形成指令标签的 `/` 指令（例如 `/目标`）不参与优化：优化面板只显示指令后面的正文，发给模型的内容不含指令；替换和回退时会保留这个指令标签。没有形成指令标签的 `/路径`、`/` 文本，以及历史消息和聊天选区里的 `/` 内容，都按普通提示词正文处理。
 
 ## 上下文与调用
 
@@ -109,4 +111,4 @@ bash ./scripts/install.sh
 
 - 模型输出只做整段围栏 / 标签 / 引号清理，不做语义校验；原始提示词已带整段包裹时可能被误剥。
 - 输出达到 `maxOutputTokens`、模型流没有正常结束标记或被中止时返回明确错误，不返回半截结果；provider 失败细节只进调试日志，客户端收到通用错误。
-- UI 文案以中文为主；已在 dsh `0.3.0-rc.5` 与 `0.4.0-rc.1` 桌面 profile 验证，`engines.dsh` 据此声明；其他版本请按 ENV-CHECKLIST.md 核对。
+- UI 文案以中文为主；本次 `1.3.1` 的界面、发送后自动关闭与指令保留已在 dsh `0.4.0-rc.2` 桌面 profile 验证。`engines.dsh` 保留 `0.3.0-rc.5` 与 `0.4.0-rc.1` 的兼容声明，但新交互未在更早版本逐项回归；其他版本请按 ENV-CHECKLIST.md 核对。

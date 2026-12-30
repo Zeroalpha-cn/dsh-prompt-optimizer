@@ -31,6 +31,10 @@ function test(name, fn) {
   passed += 1;
   console.log(`  ✓ ${name}`);
 }
+function mark(line) {
+  console.log(line);
+  passed += 1;
+}
 
 console.log('[prompt-optimizer] smoke');
 
@@ -222,14 +226,14 @@ async function asyncChecks() {
   assert.ok(modelInput.includes('好的，已按 JSON 格式返回。'));
   assert.ok(modelInput.includes('上轮要求：只输出 JSON'));
   assert.ok(!modelInput.includes('不应进入上下文'));
-  console.log('  ✓ HTTP 路由仅输出优化后的提示词纯文本');
+  mark('  ✓ HTTP 路由仅输出优化后的提示词纯文本');
 
   // 自定义 systemPrompt：非空时整体替换内置标准。
   const customConfig = normalizeConfig({ systemPrompt: 'CUSTOM SYSTEM PROMPT' });
   const customResult = await optimizePrompt(ctx, customConfig, { sessionId: 's1', prompt: '再优化一次' });
   assert.equal(seen.system, 'CUSTOM SYSTEM PROMPT');
   assert.equal(customResult, '根据上轮约定，只输出包含 title 与 tags 的 JSON。');
-  console.log('  ✓ 自定义 systemPrompt 覆盖生效');
+  mark('  ✓ 自定义 systemPrompt 覆盖生效');
 
   // 生成器没有给出 finish 就结束时，不能把半截文字当作成功结果。
   const incompleteCtx = {
@@ -247,14 +251,14 @@ async function asyncChecks() {
     () => optimizePrompt(incompleteCtx, config, { sessionId: 's1', prompt: '把这句话改清楚' }),
     error => error instanceof OptimizerError && error.status === 502 && error.code === 'INCOMPLETE',
   );
-  console.log('  ✓ 没有正常结束标记的半截输出按失败处理');
+  mark('  ✓ 没有正常结束标记的半截输出按失败处理');
 
   const emptyRequest = new Request(`http://localhost${ROUTE_PATH}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 's1', prompt: '   ' }),
   });
   const emptyResponse = await handler(emptyRequest);
   assert.equal(emptyResponse.status, 400);
-  console.log('  ✓ 空提示词被拒绝');
+  mark('  ✓ 空提示词被拒绝');
 
   // 超时与客户端取消：都应按各自的 OptimizerError 语义返回，而不是误报“已取消”。
   const hangingCtx = {
@@ -294,12 +298,15 @@ async function asyncChecks() {
     ),
     error => error instanceof OptimizerError && error.status === 499 && error.code === 'CANCELLED',
   );
-  console.log('  ✓ 超时返回 504，客户端取消返回 499');
+  mark('  ✓ 超时返回 504，客户端取消返回 499');
 
   // Client 半边：在受控沙箱中加载、注册并实际渲染 4 个 slot 组件
   const registrations = [];
   const injected = [];
+  const effects = [];
+  let injectedStyle = null;
   const fakeCtx = {
+    effect: (fn) => { effects.push(fn()); return () => {}; },
     slots: {
       inject: (key, fn) => { injected.push(key); fn(); },
       register: (options, component) => { registrations.push({ options, component }); return () => {}; },
@@ -310,6 +317,9 @@ async function asyncChecks() {
     { kind: 'assistant', blocks: [{ kind: 'text', text: '已按 200 字以内输出。' }] },
   ];
   let draft = '写一份摘要';
+  let phase = 'plain';
+  let claimToken = '';
+  let lastSetDraft = null;
   const OPTIMIZED = '写一份 200 字以内的摘要，仅输出正文。';
   let lastRequest = null;
   const fakeReact = {
@@ -328,7 +338,12 @@ async function asyncChecks() {
     console,
     navigator: {},
     AbortController,
-    document: { head: { appendChild: () => {} }, createElement: () => ({ setAttribute: () => {} }) },
+    setTimeout,
+    clearTimeout,
+    document: {
+      head: { appendChild: (node) => { injectedStyle = node; } },
+      createElement: () => ({ setAttribute: () => {} }),
+    },
     fetch: async (url, init) => {
       lastRequest = { url, method: init.method, body: JSON.parse(init.body) };
       return { ok: true, status: 200, text: async () => OPTIMIZED };
@@ -339,6 +354,11 @@ async function asyncChecks() {
   assert.equal(plugin.id, 'dsh-prompt-optimizer');
   const clientModule = plugin.factory(() => fakeReact);
   clientModule.apply(fakeCtx);
+  assert.equal(effects.length, 1, '插件加载时只注册一次样式生命周期');
+  assert.equal(typeof effects[0], 'function');
+  assert.ok(injectedStyle && injectedStyle.textContent.includes('--dsw-alias-bg-overlay'));
+  assert.ok(injectedStyle.textContent.includes('.dsh-po-head'));
+  assert.ok(!injectedStyle.textContent.includes('--dsw-alias-bg-l1,'), '不应继续依赖不存在的旧背景变量');
   assert.deepEqual(injected, [
     'conversation.chat.selection-actions',
     'conversation.chat.user-actions',
@@ -347,7 +367,7 @@ async function asyncChecks() {
   ]);
   assert.equal(registrations.length, 4);
   assert.ok(registrations.every(r => typeof r.component === 'function'));
-  console.log('  ✓ Client 半边注册 4 个对话内入口');
+  mark('  ✓ Client 半边注册 4 个对话内入口');
 
   // 输入区入口：纯图标圆钮（D3 准星刻度），无可见文字。
   const composer = registrations.find(r => r.options.name === 'conversation.input.left').component;
@@ -372,14 +392,31 @@ async function asyncChecks() {
   assert.equal(orbitStrokes.props.children.length, 2);
   const orbitArrow = glyph.props.children.find(child => child.type === 'path');
   assert.equal(orbitArrow.props.fill, 'currentColor');
-  console.log('  ✓ 输入区为纯图标圆钮（D3 准星刻度），无可见文字');
+  mark('  ✓ 输入区为纯图标圆钮（D3 准星刻度），无可见文字');
 
   // 触发用户消息「优化」，再渲染结果卡片：正文只能含优化结果，且具备全部操作按钮
   const commonProps = {
     sessionId: 's1',
     useChat: (selector) => selector({ legacy: { nodes } }),
-    useInput: (selector) => selector({ draft }),
-    inputActions: { setDraft: (text) => { draft = text; } },
+    useInput: (selector) => selector({
+      draft,
+      phase,
+      claim: claimToken ? { token: claimToken } : undefined,
+    }),
+    inputActions: {
+      setDraft: (value) => {
+        lastSetDraft = value;
+        if (typeof value === 'string') {
+          draft = value;
+          claimToken = '';
+          phase = 'plain';
+        } else {
+          draft = value.text;
+          claimToken = value.command?.token || '';
+          phase = claimToken ? 'claimed' : 'plain';
+        }
+      },
+    },
     readText: () => '写一份摘要',
     clearSelection: () => {},
     dismiss: () => {},
@@ -395,17 +432,33 @@ async function asyncChecks() {
   assert.ok(lastRequest.body.context.some(m => m.role === 'user' && m.text.includes('写一份摘要')));
   const overlay = registrations.find(r => r.options.name === 'conversation.input.overlay').component;
   const flatten = (node) => {
+    if (Array.isArray(node)) return node.flatMap(flatten);
     if (!node || typeof node !== 'object') return [];
     return [node, ...(node.props?.children || []).flatMap(flatten)];
   };
+  const textOfTree = (node) => {
+    if (Array.isArray(node)) return node.map(textOfTree).join('');
+    if (typeof node === 'string') return node;
+    if (!node || typeof node !== 'object') return '';
+    return (node.props?.children || []).map(textOfTree).join('');
+  };
   const renderOverlay = () => overlay(commonProps);
-  const button = (tree, label) => flatten(tree).find(n => n.type === 'button' && n.props?.children?.[0] === label);
+  const button = (tree, label) => flatten(tree).find(n => n.type === 'button' && (
+    textOfTree(n).includes(label)
+    || n.props?.['aria-label'] === label
+    || n.props?.title === label
+  ));
   const wait = () => new Promise(resolveTick => setTimeout(resolveTick, 20));
+  const plainJson = (value) => JSON.parse(JSON.stringify(value));
   let tree = renderOverlay();
   let flat = flatten(tree);
-  const labels = flat.filter(n => n.type === 'button' && n.props?.children?.length)
-    .map(n => n.props.children[0]);
-  assert.deepEqual(labels, ['替换原提示词', '复制优化结果', '复制原提示词', '回退', '关闭']);
+  const buttons = flat.filter(n => n.type === 'button');
+  const labels = buttons.map(textOfTree).filter(Boolean);
+  assert.deepEqual(labels, ['替换原提示词', '复制优化结果', '复制原提示词', '回退']);
+  assert.ok(buttons.some(n => n.props?.['aria-label'] === '关闭提示词优化窗口'));
+  assert.ok(flat.some(n => n.props?.className === 'dsh-po-title' && textOfTree(n) === '提示词优化'));
+  assert.ok(flat.some(n => n.props?.className?.includes('dsh-po-badgeSuccess') && textOfTree(n) === '已完成'));
+  assert.ok(flat.some(n => n.props?.className === 'dsh-po-resultSurface'));
   const resultBody = flat.find(n => n.props?.className === 'dsh-po-body');
   assert.equal(resultBody.props.children[0], OPTIMIZED);
   // 未应用时不能回退（按钮禁用）。
@@ -437,7 +490,7 @@ async function asyncChecks() {
   assert.equal(draft, '写一份摘要');
   tree = renderOverlay();
   assert.equal(button(tree, '回退').props.disabled, true);
-  console.log('  ✓ 结果卡片仅展示优化后提示词；替换不覆盖原草稿，支持连续回退');
+  mark('  ✓ 结果卡片仅展示优化后提示词；替换不覆盖原草稿，支持连续回退');
 
   // 图标按钮仍打开原来的指定提示词面板，行为未变。
   composerTree.props.onClick();
@@ -446,7 +499,7 @@ async function asyncChecks() {
   assert.ok(specifyInput, '点击图标按钮后应出现指定提示词输入框');
   assert.equal(specifyInput.props.className, 'dsh-po-input');
   assert.equal(specifyInput.props.value, '写一份摘要');
-  console.log('  ✓ 点击图标按钮仍打开指定提示词面板');
+  mark('  ✓ 点击图标按钮仍打开指定提示词面板');
 
   // 修改草稿后再点图标：面板必须显示当前草稿，而不是上一次残留的 specifyText。
   const freshDraft = '把我刚才新输入的提示词整理成三条要点';
@@ -461,8 +514,172 @@ async function asyncChecks() {
   const emptyTree = renderOverlay();
   const emptyInput = flatten(emptyTree).find(node => node.type === 'textarea');
   assert.equal(emptyInput.props.value, '');
-  console.log('  ✓ 修改/清空输入框草稿后点击图标，面板显示当前草稿');
+  mark('  ✓ 修改/清空输入框草稿后点击图标，面板显示当前草稿');
+
+  // 开头 / 指令：只剥离 DSH 已认领的指令，正文才进入优化请求；替换和回退保留指令 chip。
+  const makeInput = (sessionId, initialDraft, initialClaim = '') => {
+    const state = {
+      draft: initialDraft,
+      phase: initialClaim ? 'claimed' : 'plain',
+      claimToken: initialClaim,
+    };
+    const useInput = (selector) => selector({
+      draft: state.draft,
+      phase: state.phase,
+      claim: state.claimToken ? { token: state.claimToken } : undefined,
+    });
+    const setDraft = (value) => {
+      lastSetDraft = value;
+      if (typeof value === 'string') {
+        state.draft = value;
+        state.claimToken = '';
+        state.phase = 'plain';
+      } else {
+        state.draft = value.text;
+        state.claimToken = value.command?.token || '';
+        state.phase = state.claimToken ? 'claimed' : 'plain';
+      }
+    };
+    return {
+      state,
+      useInput,
+      props: {
+        sessionId,
+        useChat: (selector) => selector({ legacy: { nodes } }),
+        useInput,
+        inputActions: { setDraft },
+        readText: () => initialDraft,
+        clearSelection: () => {},
+        dismiss: () => {},
+        messageId: 'm1',
+      },
+    };
+  };
+
+  const cmd = makeInput('cmd', '/goal 写一份摘要', '/goal');
+  const cmdComposer = composer({ sessionId: 'cmd', useInput: cmd.useInput });
+  cmdComposer.props.onClick();
+  let cmdTree = overlay(cmd.props);
+  let cmdFlat = flatten(cmdTree);
+  assert.equal(cmdFlat.find(n => n.type === 'textarea').props.value, '写一份摘要');
+  assert.equal(cmdFlat.find(n => n.props?.className === 'dsh-po-commandChip')?.props?.children?.[0], '/goal');
+  assert.ok(cmdFlat.some(n => n.props?.className === 'dsh-po-commandHint' && textOfTree(n).includes('不参与优化')));
+  assert.equal(cmdFlat.find(n => n.props?.className === 'dsh-po-title')?.props?.children?.[0], '提示词优化');
+  assert.ok(flatten(cmdTree).some(n => n.props?.['aria-label'] === '关闭提示词优化窗口'));
+
+  lastRequest = null;
+  button(cmdTree, '按上下文优化').props.onClick();
+  await wait();
+  assert.equal(lastRequest.body.prompt, '写一份摘要', '指令不能进入优化请求');
+  let cmdResult = overlay(cmd.props);
+  assert.equal(flatten(cmdResult).find(n => n.props?.className === 'dsh-po-commandChip')?.props?.children?.[0], '/goal');
+
+  lastSetDraft = null;
+  button(cmdResult, '替换原提示词').props.onClick();
+  assert.ok(lastSetDraft && typeof lastSetDraft === 'object', '带指令替换应使用结构化草稿写入');
+  assert.deepEqual(plainJson(lastSetDraft), {
+    text: '/goal ' + OPTIMIZED,
+    references: [],
+    command: { token: '/goal' },
+  });
+  assert.equal(cmd.state.draft, '/goal ' + OPTIMIZED);
+  assert.equal(cmd.state.claimToken, '/goal');
+
+  const cmdAfterReplace = overlay(cmd.props);
+  lastSetDraft = null;
+  button(cmdAfterReplace, '回退').props.onClick();
+  assert.deepEqual(plainJson(lastSetDraft), {
+    text: '/goal 写一份摘要',
+    references: [],
+    command: { token: '/goal' },
+  });
+  assert.equal(cmd.state.draft, '/goal 写一份摘要');
+  assert.equal(cmd.state.claimToken, '/goal');
+  mark('  ✓ 开头指令与正文分离；优化请求不含指令；替换/回退保留指令 chip');
+
+  const emptyCmd = makeInput('cmd-empty', '/goal', '/goal');
+  const emptyCmdComposer = composer({ sessionId: 'cmd-empty', useInput: emptyCmd.useInput });
+  emptyCmdComposer.props.onClick();
+  const emptyCmdTree = overlay(emptyCmd.props);
+  const emptyCmdFlat = flatten(emptyCmdTree);
+  assert.equal(emptyCmdFlat.find(n => n.type === 'textarea').props.value, '');
+  assert.equal(emptyCmdFlat.find(n => n.type === 'textarea').props.placeholder, '输入指令后面的提示词内容…');
+  assert.equal(emptyCmdFlat.find(n => n.props?.className === 'dsh-po-commandChip')?.props?.children?.[0], '/goal');
+  assert.equal(button(emptyCmdTree, '按上下文优化').props.disabled, true);
+  mark('  ✓ 只有指令没有正文时禁用优化并提示');
+
+  const pathPrompt = '/etc/hosts 请解释每一行的作用';
+  const pathInput = makeInput('path', pathPrompt);
+  const pathComposer = composer({ sessionId: 'path', useInput: pathInput.useInput });
+  pathComposer.props.onClick();
+  const pathTree = overlay(pathInput.props);
+  const pathFlat = flatten(pathTree);
+  assert.equal(pathFlat.find(n => n.type === 'textarea').props.value, pathPrompt);
+  assert.equal(pathFlat.some(n => n.props?.className === 'dsh-po-commandChip'), false);
+  mark('  ✓ 没有指令 claim 时，/ 路径按普通正文处理');
+
+  const slashNodes = [{ kind: 'user', messageId: 'm-history', content: [{ type: 'text', text: '/plan 请总结这段记录' }] }];
+  const historyInput = makeInput('history', '');
+  const historyAction = userAction({
+    ...historyInput.props,
+    sessionId: 'history',
+    messageId: 'm-history',
+    useChat: (selector) => selector({ legacy: { nodes: slashNodes } }),
+  });
+  lastRequest = null;
+  historyAction.props.onClick();
+  await wait();
+  assert.equal(lastRequest.body.prompt, '/plan 请总结这段记录');
+  mark('  ✓ 历史消息里的 / 文本不被剥离');
+
+  const { splitLeadingCommand, observeSubmission } = clientModule.__test;
+  assert.deepEqual(plainJson(splitLeadingCommand('/goal 请优化', '/goal ')), {
+    commandToken: '/goal',
+    commandPrefix: '/goal ',
+    body: '请优化',
+  });
+  assert.deepEqual(plainJson(splitLeadingCommand('/goal\n请优化', '/goal')), {
+    commandToken: '/goal',
+    commandPrefix: '/goal\n',
+    body: '请优化',
+  });
+  assert.equal(splitLeadingCommand('/goal请优化', '/goal').body, '请优化');
+  mark('  ✓ 指令拆分支持带空白的 token 和换行分隔');
+
+  // 提交成功/失败：用与 DSH InputState 相同的 phase/draft 语义验证自动关闭。
+  const auto = makeInput('auto', '写一份摘要');
+  const autoAction = userAction({ ...auto.props, sessionId: 'auto', messageId: 'm1' });
+  autoAction.props.onClick();
+  await wait();
+  assert.ok(overlay(auto.props), '结果面板应打开');
+
+  auto.state.phase = 'sending';
+  let autoTree = overlay(auto.props);
+  assert.equal(button(autoTree, '替换原提示词').props.disabled, true);
+  assert.equal(button(autoTree, '回退').props.disabled, true);
+  auto.state.phase = 'plain';
+  autoTree = overlay(auto.props);
+  assert.equal(button(autoTree, '替换原提示词').props.disabled, false);
+
+  observeSubmission('auto', 'plain', '', 'done');
+  assert.ok(overlay(auto.props), '普通清空草稿不应关闭面板');
+
+  observeSubmission('auto', 'sending', auto.state.draft, 'done');
+  observeSubmission('auto', 'plain', auto.state.draft, 'done');
+  await wait();
+  assert.ok(overlay(auto.props), '发送失败后应保留结果面板');
+  observeSubmission('auto', 'plain', auto.state.draft + ' 追加', 'done');
+  assert.ok(overlay(auto.props), '失败后的普通编辑不应被误判为发送成功');
+
+  observeSubmission('auto', 'sending', auto.state.draft, 'done');
+  observeSubmission('auto', 'claimed', auto.state.draft, 'done');
+  assert.ok(overlay(auto.props), '带指令的 claimed 状态不是发送');
+
+  observeSubmission('auto', 'sending', auto.state.draft, 'done');
+  observeSubmission('auto', 'plain', '', 'done');
+  assert.equal(overlay(auto.props), null, '发送成功后应自动关闭');
+  mark('  ✓ 发送接受后自动关闭；失败/手动清空/claimed 不误关闭；提交中禁用改写');
 }
 
 await asyncChecks();
-console.log(`[prompt-optimizer] ${passed + 3} checks passed`);
+console.log(`[prompt-optimizer] ${passed} checks passed`);
