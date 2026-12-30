@@ -1,6 +1,6 @@
-# dsh-prompt-optimizer · 对话内提示词优化（v1.3.1）
+# dsh-prompt-optimizer · 对话内提示词优化（v1.3.2）
 
-GitHub 仓库：<https://github.com/Zeroalpha-cn/dsh-prompt-optimizer> · [下载 v1.3.1 安装包](https://github.com/Zeroalpha-cn/dsh-prompt-optimizer/releases/download/v1.3.1/dsh-prompt-optimizer-1.3.1.zip)
+GitHub 仓库：<https://github.com/Zeroalpha-cn/dsh-prompt-optimizer> · [下载 v1.3.2 安装包](https://github.com/Zeroalpha-cn/dsh-prompt-optimizer/releases/download/v1.3.2/dsh-prompt-optimizer-1.3.2.zip)
 
 > 安装前请先看 [INSTALL.md](./INSTALL.md)。
 
@@ -40,6 +40,8 @@ GitHub 仓库：<https://github.com/Zeroalpha-cn/dsh-prompt-optimizer> · [下�
 - **复制优化结果** / **复制原提示词**；
 - **回退**：恢复替换前的草稿，可逐次回退（保留最近 20 次记录，页面刷新后清空）；
 - **发送后自动收起**：消息或命令成功发送后，优化窗口自动关闭；发送失败、命令报错或你只是手动清空草稿时会保留，避免丢失结果。
+
+**继续编辑时自动收起**：面板打开期间，只要你在输入区继续键入、粘贴或以其他方式把草稿改成非空内容（包括输入 `/`、`@` 调出候选菜单），优化窗口就会自动收起，输入区保持焦点；只是手动清空草稿时仍保留。DSH 的 `/` 指令候选菜单、`@` 引用菜单和命令选择浮层始终显示在优化面板之上，即使菜单在面板打开前已经存在，也不会被面板遮住。
 
 输入区开头已经形成指令标签的 `/` 指令（例如 `/目标`）不参与优化：优化面板只显示指令后面的正文，发给模型的内容不含指令；替换和回退时会保留这个指令标签。没有形成指令标签的 `/路径`、`/` 文本，以及历史消息和聊天选区里的 `/` 内容，都按普通提示词正文处理。
 
@@ -111,4 +113,4 @@ bash ./scripts/install.sh
 
 - 模型输出只做整段围栏 / 标签 / 引号清理，不做语义校验；原始提示词已带整段包裹时可能被误剥。
 - 输出达到 `maxOutputTokens`、模型流没有正常结束标记或被中止时返回明确错误，不返回半截结果；provider 失败细节只进调试日志，客户端收到通用错误。
-- UI 文案以中文为主；本次 `1.3.1` 的界面、发送后自动关闭与指令保留已在 dsh `0.4.0-rc.2` 桌面 profile 验证。`engines.dsh` 保留 `0.3.0-rc.5` 与 `0.4.0-rc.1` 的兼容声明，但新交互未在更早版本逐项回归；其他版本请按 ENV-CHECKLIST.md 核对。
+- UI 文案以中文为主；`1.3.1` 的界面、发送后自动关闭与指令保留已在 dsh `0.4.0-rc.2` 桌面 profile 验证；`1.3.2` 新增的继续输入关闭与候选浮层层级调整由离线测试覆盖，真实界面验证待补。`engines.dsh` 保留 `0.3.0-rc.5` 与 `0.4.0-rc.1` 的兼容声明，更早版本未逐项回归；其他版本请按 ENV-CHECKLIST.md 核对。

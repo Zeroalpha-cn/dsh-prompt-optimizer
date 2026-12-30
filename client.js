@@ -41,6 +41,9 @@ window.__ModuleLoader__.load({
     const controllers = new Map();
     /** DSH 提交阶段观察：只在草稿被提交并清空/留下后缀后关闭面板。 */
     const submissionGuards = new Map();
+    /** 面板打开期间的输入区草稿基线，以及本插件自己写入后应忽略的草稿。 */
+    const draftGuards = new Map();
+    const expectedDrafts = new Map();
 
     function stateOf(sessionId) {
       return states.get(sessionId) || EMPTY_STATE;
@@ -74,7 +77,7 @@ window.__ModuleLoader__.load({
 
     /** 只在插件存活期间注入主题令牌样式；卸载时移除，热重载不叠加。 */
     const OPTIMIZER_CSS = `
-.dsh-po-card{position:absolute;bottom:calc(100% + 8px);left:0;right:0;z-index:100;display:flex;flex-direction:column;
+.dsh-po-card{position:absolute;bottom:calc(100% + 8px);left:0;right:0;z-index:50;display:flex;flex-direction:column;
   box-sizing:border-box;max-width:100%;max-height:min(480px,72vh);border-radius:var(--dsw-radius-lg,14px);
   border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.25));box-shadow:var(--dsw-elevation-prominent,0 8px 28px rgba(0,0,0,.22));
   background:var(--dsw-alias-bg-overlay,var(--dsw-alias-bg-layer-1,canvas));color:var(--dsw-alias-label-primary,CanvasText);
@@ -308,9 +311,15 @@ window.__ModuleLoader__.load({
       submissionGuards.delete(sessionId);
     }
 
+    function clearDraftEdit(sessionId) {
+      draftGuards.delete(sessionId);
+      expectedDrafts.delete(sessionId);
+    }
+
     function closePanel(sessionId) {
       cancelActive(sessionId);
       clearPendingSubmit(sessionId);
+      clearDraftEdit(sessionId);
       update(sessionId, { mode: 'idle', error: '', notice: '', commandToken: '', commandPrefix: '' });
     }
 
@@ -352,6 +361,7 @@ window.__ModuleLoader__.load({
     function openSpecify(sessionId, draft, claimToken) {
       cancelActive(sessionId);
       clearPendingSubmit(sessionId);
+      clearDraftEdit(sessionId);
       const split = splitLeadingCommand(typeof draft === 'string' ? draft : '', claimToken);
       update(sessionId, {
         mode: 'specify',
@@ -373,9 +383,11 @@ window.__ModuleLoader__.load({
       }
       const prefix = state.commandToken ? (state.commandPrefix || state.commandToken + ' ') : '';
       const fullText = prefix + text;
+      expectedDrafts.set(sessionId, { text: fullText, commandToken: state.commandToken, body: text });
       try {
         writeDraft(inputActions, fullText, state.commandToken);
       } catch {
+        expectedDrafts.delete(sessionId);
         update(sessionId, { error: '当前输入区不可用，无法替换草稿' });
         return;
       }
@@ -406,13 +418,15 @@ window.__ModuleLoader__.load({
       }
       const restore = entry.draftBeforeApply !== undefined ? entry.draftBeforeApply : entry.source;
       const restoreCommand = typeof entry.draftBeforeCommand === 'string' ? entry.draftBeforeCommand : '';
+      const restored = splitLeadingCommand(restore, restoreCommand);
+      expectedDrafts.set(sessionId, { text: restore, commandToken: restoreCommand, body: restored.body });
       try {
         writeDraft(inputActions, restore, restoreCommand);
       } catch {
+        expectedDrafts.delete(sessionId);
         update(sessionId, { error: '当前输入区不可用，无法回退' });
         return;
       }
-      const restored = splitLeadingCommand(restore, restoreCommand);
       const nextHistory = history.map((item, i) => i === index ? { ...item, rolledBack: true, applied: false } : item);
       update(sessionId, {
         error: '',
@@ -466,6 +480,48 @@ window.__ModuleLoader__.load({
           submissionGuards.delete(sessionId);
         }
       }, 0);
+    }
+
+    /**
+     * 面板打开期间，用户一旦继续编辑输入区就收起面板。
+     * 保留“手动清空草稿不关闭”；本插件自己的替换/回退写入通过 expectedDrafts 排除，
+     * 避免刚点替换就误关闭。首次打开只记录基线，不视为用户输入。
+     */
+    function observeDraftEdit(sessionId, draft, mode) {
+      if (mode === 'idle') {
+        clearDraftEdit(sessionId);
+        return;
+      }
+      const nextDraft = typeof draft === 'string' ? draft : '';
+      let guard = draftGuards.get(sessionId);
+      if (!guard) {
+        draftGuards.set(sessionId, { lastDraft: nextDraft });
+        return;
+      }
+      const expected = expectedDrafts.get(sessionId);
+      if (expected !== undefined) {
+        if (nextDraft === expected.text) {
+          guard.lastDraft = nextDraft;
+          return;
+        }
+        if (nextDraft === guard.lastDraft) return;
+        // DSH 异步恢复指令 chip 时可能只规范分隔空白，正文不变；这不是用户编辑。
+        if (expected.commandToken) {
+          const normalized = splitLeadingCommand(nextDraft, expected.commandToken);
+          if (normalized.commandToken === expected.commandToken && normalized.body === expected.body) {
+            guard.lastDraft = nextDraft;
+            return;
+          }
+        }
+        expectedDrafts.delete(sessionId);
+      }
+      if (nextDraft === guard.lastDraft) return;
+      guard.lastDraft = nextDraft;
+      if (nextDraft === '') {
+        // 保留 1.3.1 的手动清空行为；发送被接受时仍由 observeSubmission 关闭。
+        return;
+      }
+      closePanel(sessionId);
     }
 
     function CloseIcon() {
@@ -629,7 +685,13 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         observeSubmission(sessionId, phase, draft, state.mode);
       }, [sessionId, phase, draft, state.mode]);
-      useEffect(() => () => clearPendingSubmit(sessionId), [sessionId]);
+      useEffect(() => {
+        observeDraftEdit(sessionId, draft, state.mode);
+      }, [sessionId, draft, state.mode]);
+      useEffect(() => () => {
+        clearPendingSubmit(sessionId);
+        clearDraftEdit(sessionId);
+      }, [sessionId]);
       if (state.mode === 'idle') return null;
       const busy = phase === 'adjudicating' || phase === 'submitting' || phase === 'sending';
       if (state.mode === 'specify') {
@@ -740,7 +802,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       /** 只在离线 smoke 中直接验证纯逻辑；运行时不读取。 */
-      __test: { splitLeadingCommand, observeSubmission },
+      __test: { splitLeadingCommand, observeSubmission, observeDraftEdit },
       apply(ctx) {
         if (typeof ctx.effect === 'function') {
           ctx.effect(() => {
@@ -763,7 +825,7 @@ window.__ModuleLoader__.load({
           ComposerOptimizeAction,
         ));
         ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register(
-          { name: 'conversation.input.overlay', id: 'prompt-optimizer.panel', order: 100 },
+          { name: 'conversation.input.overlay', id: 'prompt-optimizer.panel', order: -1 },
           ResultOverlayPanel,
         ));
         try {

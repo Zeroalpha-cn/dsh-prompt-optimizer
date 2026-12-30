@@ -358,6 +358,7 @@ async function asyncChecks() {
   assert.equal(typeof effects[0], 'function');
   assert.ok(injectedStyle && injectedStyle.textContent.includes('--dsw-alias-bg-overlay'));
   assert.ok(injectedStyle.textContent.includes('.dsh-po-head'));
+  assert.match(injectedStyle.textContent, /\.dsh-po-card\{[^}]*z-index:50/);
   assert.ok(!injectedStyle.textContent.includes('--dsw-alias-bg-l1,'), '不应继续依赖不存在的旧背景变量');
   assert.deepEqual(injected, [
     'conversation.chat.selection-actions',
@@ -367,6 +368,11 @@ async function asyncChecks() {
   ]);
   assert.equal(registrations.length, 4);
   assert.ok(registrations.every(r => typeof r.component === 'function'));
+  assert.equal(
+    registrations.find(r => r.options.name === 'conversation.input.overlay').options.order,
+    -1,
+    '优化面板应排在 DSH 的指令候选菜单和命令 popup 之前',
+  );
   mark('  ✓ Client 半边注册 4 个对话内入口');
 
   // 输入区入口：纯图标圆钮（D3 准星刻度），无可见文字。
@@ -574,6 +580,7 @@ async function asyncChecks() {
   let cmdResult = overlay(cmd.props);
   assert.equal(flatten(cmdResult).find(n => n.props?.className === 'dsh-po-commandChip')?.props?.children?.[0], '/goal');
 
+  clientModule.__test.observeDraftEdit('cmd', cmd.state.draft, 'done');
   lastSetDraft = null;
   button(cmdResult, '替换原提示词').props.onClick();
   assert.ok(lastSetDraft && typeof lastSetDraft === 'object', '带指令替换应使用结构化草稿写入');
@@ -584,6 +591,10 @@ async function asyncChecks() {
   });
   assert.equal(cmd.state.draft, '/goal ' + OPTIMIZED);
   assert.equal(cmd.state.claimToken, '/goal');
+  clientModule.__test.observeDraftEdit('cmd', cmd.state.draft, 'done');
+  assert.ok(overlay(cmd.props), '替换写入（含指令 chip）不应触发自动关闭');
+  clientModule.__test.observeDraftEdit('cmd', '/goal  ' + OPTIMIZED, 'done');
+  assert.ok(overlay(cmd.props), '异步恢复指令 chip 时只规范分隔空白不应视为用户编辑');
 
   const cmdAfterReplace = overlay(cmd.props);
   lastSetDraft = null;
@@ -595,6 +606,8 @@ async function asyncChecks() {
   });
   assert.equal(cmd.state.draft, '/goal 写一份摘要');
   assert.equal(cmd.state.claimToken, '/goal');
+  clientModule.__test.observeDraftEdit('cmd', cmd.state.draft, 'done');
+  assert.ok(overlay(cmd.props), '回退写入（含指令 chip）不应触发自动关闭');
   mark('  ✓ 开头指令与正文分离；优化请求不含指令；替换/回退保留指令 chip');
 
   const emptyCmd = makeInput('cmd-empty', '/goal', '/goal');
@@ -632,7 +645,7 @@ async function asyncChecks() {
   assert.equal(lastRequest.body.prompt, '/plan 请总结这段记录');
   mark('  ✓ 历史消息里的 / 文本不被剥离');
 
-  const { splitLeadingCommand, observeSubmission } = clientModule.__test;
+  const { splitLeadingCommand, observeSubmission, observeDraftEdit } = clientModule.__test;
   assert.deepEqual(plainJson(splitLeadingCommand('/goal 请优化', '/goal ')), {
     commandToken: '/goal',
     commandPrefix: '/goal ',
@@ -679,6 +692,61 @@ async function asyncChecks() {
   observeSubmission('auto', 'plain', '', 'done');
   assert.equal(overlay(auto.props), null, '发送成功后应自动关闭');
   mark('  ✓ 发送接受后自动关闭；失败/手动清空/claimed 不误关闭；提交中禁用改写');
+
+  // 继续输入：初始化基线本身不关闭；用户把草稿改成非空内容才关闭。
+  const edit = makeInput('edit', '写一份摘要');
+  const editAction = userAction({ ...edit.props, sessionId: 'edit', messageId: 'm1' });
+  editAction.props.onClick();
+  await wait();
+  assert.ok(overlay(edit.props), '结果面板应打开');
+  observeDraftEdit('edit', edit.state.draft, 'done');
+  assert.ok(overlay(edit.props), '首次建立草稿基线不应关闭面板');
+  observeDraftEdit('edit', edit.state.draft + '/', 'done');
+  assert.equal(overlay(edit.props), null, '继续输入非空草稿应自动关闭面板');
+  mark('  ✓ 用户继续输入非空草稿时自动关闭面板；首次建立基线不关闭');
+
+  // 手动清空保留；清空后再输入则关闭。
+  const manualEdit = makeInput('manual-edit', '写一份摘要');
+  const manualAction = userAction({ ...manualEdit.props, sessionId: 'manual-edit', messageId: 'm1' });
+  manualAction.props.onClick();
+  await wait();
+  assert.ok(overlay(manualEdit.props));
+  observeDraftEdit('manual-edit', manualEdit.state.draft, 'done');
+  observeDraftEdit('manual-edit', '', 'done');
+  assert.ok(overlay(manualEdit.props), '手动清空草稿应保留面板');
+  observeDraftEdit('manual-edit', '继续输入', 'done');
+  assert.equal(overlay(manualEdit.props), null, '清空后重新输入非空内容应关闭面板');
+  mark('  ✓ 手动清空仍保留；清空后继续输入才关闭');
+
+  // 插件自己的替换/回退写入不触发关闭；之后用户再编辑才关闭。
+  const ownEdit = makeInput('own-edit', '原始提示词');
+  const ownAction = userAction({ ...ownEdit.props, sessionId: 'own-edit', messageId: 'm1' });
+  ownAction.props.onClick();
+  await wait();
+  assert.ok(overlay(ownEdit.props));
+  observeDraftEdit('own-edit', ownEdit.state.draft, 'done');
+  let ownTree = overlay(ownEdit.props);
+  button(ownTree, '替换原提示词').props.onClick();
+  observeDraftEdit('own-edit', ownEdit.state.draft, 'done');
+  assert.ok(overlay(ownEdit.props), '替换写入不应触发自动关闭');
+  ownTree = overlay(ownEdit.props);
+  button(ownTree, '回退').props.onClick();
+  observeDraftEdit('own-edit', ownEdit.state.draft, 'done');
+  assert.ok(overlay(ownEdit.props), '回退写入不应触发自动关闭');
+  observeDraftEdit('own-edit', ownEdit.state.draft + ' 追加', 'done');
+  assert.equal(overlay(ownEdit.props), null, '程序化写入结束后用户再编辑应关闭');
+  mark('  ✓ 替换/回退的程序化写入不误关闭；之后用户编辑才关闭');
+
+  // 指定提示词状态同样遵守继续输入关闭规则。
+  const specifyEdit = makeInput('specify-edit', '待优化提示词');
+  const specifyEditComposer = composer({ sessionId: 'specify-edit', useInput: specifyEdit.useInput });
+  specifyEditComposer.props.onClick();
+  assert.ok(overlay(specifyEdit.props), '指定提示词面板应打开');
+  observeDraftEdit('specify-edit', specifyEdit.state.draft, 'specify');
+  assert.ok(overlay(specifyEdit.props), '基线建立后仍保持打开');
+  observeDraftEdit('specify-edit', '待优化提示词 /', 'specify');
+  assert.equal(overlay(specifyEdit.props), null, '指定提示词状态也应支持继续输入关闭');
+  mark('  ✓ 指定提示词状态同样支持继续输入关闭');
 }
 
 await asyncChecks();
