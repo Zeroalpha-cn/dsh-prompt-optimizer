@@ -1,6 +1,6 @@
 {
   "name": "dsh-prompt-optimizer",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "type": "module",
   "description": "In-chat, context-aware prompt optimizer for DeepSeek Harness (dsh): selection or specified prompt, result shown inside the conversation, replace / copy / rollback.",
   "license": "MIT",

@@ -1,6 +1,6 @@
-# dsh-prompt-optimizer · 对话内提示词优化（v1.3.2）
+# dsh-prompt-optimizer · 对话内提示词优化（v1.3.3）
 
-GitHub 仓库：<https://github.com/Zeroalpha-cn/dsh-prompt-optimizer> · [下载 v1.3.2 安装包](https://github.com/Zeroalpha-cn/dsh-prompt-optimizer/releases/download/v1.3.2/dsh-prompt-optimizer-1.3.2.zip)
+GitHub 仓库：<https://github.com/Zeroalpha-cn/dsh-prompt-optimizer> · [下载 v1.3.3 安装包](https://github.com/Zeroalpha-cn/dsh-prompt-optimizer/releases/download/v1.3.3/dsh-prompt-optimizer-1.3.3.zip)
 
 > 安装前请先看 [INSTALL.md](./INSTALL.md)。
 
@@ -34,7 +34,7 @@ GitHub 仓库：<https://github.com/Zeroalpha-cn/dsh-prompt-optimizer> · [下�
 | 用户消息 →「优化」 | 消息操作行 | 优化该条历史提示词 |
 | 输入区 → 圆形图标按钮（悬停「优化提示词」） | 输入框左侧工具行 | 打开指定面板：可编辑/粘贴任意提示词，或选择最近用户消息，再点「按上下文优化」 |
 
-优化窗口浮在输入区上方（仍在对话窗口内），顶部显示「提示词优化」和当前状态（指定提示词／优化中／已完成／失败），右上角可关闭。优化结果卡片：
+优化窗口浮在输入区上方，顶部显示「提示词优化」和当前状态（指定提示词／优化中／已完成／失败），右上角可关闭。面板会实时跟随输入区卡片的宽度、位置和当前窗口的可用空间：桌面窗口缩放、侧栏开合、输入框增高、全屏与窗口模式切换时，不需要重新打开面板；较窄时收紧内边距并换行操作区，上方空间不足时停靠在视口内滚动，避免边框和按钮被裁掉。优化结果卡片：
 - 正文**仅含优化后的提示词**；
 - **替换原提示词**：写入当前输入框草稿（不改写已发送消息）；
 - **复制优化结果** / **复制原提示词**；
@@ -113,4 +113,4 @@ bash ./scripts/install.sh
 
 - 模型输出只做整段围栏 / 标签 / 引号清理，不做语义校验；原始提示词已带整段包裹时可能被误剥。
 - 输出达到 `maxOutputTokens`、模型流没有正常结束标记或被中止时返回明确错误，不返回半截结果；provider 失败细节只进调试日志，客户端收到通用错误。
-- UI 文案以中文为主；`1.3.1` 的界面、发送后自动关闭与指令保留已在 dsh `0.4.0-rc.2` 桌面 profile 验证；`1.3.2` 新增的继续输入关闭与候选浮层层级调整由离线测试覆盖，真实界面验证待补。`engines.dsh` 保留 `0.3.0-rc.5` 与 `0.4.0-rc.1` 的兼容声明，更早版本未逐项回归；其他版本请按 ENV-CHECKLIST.md 核对。
+- UI 文案以中文为主；`1.3.1` 的界面、发送后自动关闭与指令保留已在 dsh `0.4.0-rc.2` 桌面 profile 验证。`1.3.3` 在同一个桌面 profile 实测了自适应定位、打开面板后连续缩放窗口、窄窗口下的紧凑布局，以及空白会话与普通会话中 `/` 菜单叠在面板之上；继续输入自动收起也已在普通会话中复验。`tiny` 极窄档位与 `short` 矮窗口档位由离线几何与样式断言覆盖，受 Windows 最小窗口尺寸限制未在桌面窗口单独触发。`engines.dsh` 保留 `0.3.0-rc.5` 与 `0.4.0-rc.1` 的兼容声明，更早版本未逐项回归；其他版本请按 ENV-CHECKLIST.md 核对。

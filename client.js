@@ -5,7 +5,8 @@
  *  - 在聊天消息中选中文本 → 浮动条「优化提示词」
  *  - 用户消息操作行 → 「优化」
  *  - 输入区左侧 → 「优化提示词」（可优化当前草稿，或指定任意提示词 / 选择最近用户消息）
- *  - 优化结果通过 conversation.input.overlay 直接展示在对话窗口输入区上方：
+ *  - 优化结果通过 conversation.input.overlay 展示在对话窗口输入区上方；
+ *    可用时把卡片 portal 到文档层并按输入区实况定位，窄/矮窗口自动重排：
  *    正文仅有优化后的提示词，不附解释、对比或建议；
  *    操作：替换原提示词 / 复制优化结果 / 复制原提示词 / 回退 / 关闭。
  *
@@ -17,13 +18,20 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
-    const { useCallback, useEffect, useMemo, useState, useSyncExternalStore } = React;
+    const { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React;
 
     const API = '/api/prompt-optimizer/optimize';
     const MAX_HISTORY = 20;
     const MAX_CONTEXT_MESSAGES = 12;
     const MAX_MESSAGE_CHARS = 1200;
     const MAX_CONTEXT_CHARS = 8000;
+    const OVERLAY_GAP = 8;
+    const OVERLAY_MARGIN = 8;
+    const OVERLAY_MAX_HEIGHT = 480;
+    const OVERLAY_MIN_PINNED_HEIGHT = 220;
+    const OVERLAY_SHORT_HEIGHT = 300;
+    const OVERLAY_COMPACT_WIDTH = 560;
+    const OVERLAY_TINY_WIDTH = 340;
     const EMPTY_STATE = Object.freeze({
       mode: 'idle',
       source: '',
@@ -77,17 +85,21 @@ window.__ModuleLoader__.load({
 
     /** 只在插件存活期间注入主题令牌样式；卸载时移除，热重载不叠加。 */
     const OPTIMIZER_CSS = `
-.dsh-po-card{position:absolute;bottom:calc(100% + 8px);left:0;right:0;z-index:50;display:flex;flex-direction:column;
-  box-sizing:border-box;max-width:100%;max-height:min(480px,72vh);border-radius:var(--dsw-radius-lg,14px);
+.dsh-po-card{display:flex;flex-direction:column;box-sizing:border-box;border-radius:var(--dsw-radius-lg,14px);
   border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.25));box-shadow:var(--dsw-elevation-prominent,0 8px 28px rgba(0,0,0,.22));
   background:var(--dsw-alias-bg-overlay,var(--dsw-alias-bg-layer-1,canvas));color:var(--dsw-alias-label-primary,CanvasText);
   font-family:var(--dsw-font-family,inherit);overflow:hidden;animation:dsh-po-in .16s ease-out;}
+.dsh-po-legacy{position:absolute;bottom:calc(100% + 8px);left:0;right:0;z-index:50;max-width:100%;max-height:min(480px,72vh);}
+.dsh-po-floating{position:fixed;z-index:50;max-width:none;}
+.dsh-po-portaled{z-index:8;}
+.dsh-po-anchor{position:absolute;left:0;right:0;top:0;height:0;pointer-events:none;visibility:hidden;}
 .dsh-po-head{display:flex;align-items:center;gap:10px;padding:12px 14px 10px;flex:none;}
 .dsh-po-mark{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;flex:none;
   border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.08));
   color:var(--dsw-alias-brand-primary,#4f6bff);}
 .dsh-po-mark svg{display:block;width:16px;height:16px;}
-.dsh-po-title{font-size:13px;font-weight:600;line-height:1.35;color:var(--dsw-alias-label-primary,CanvasText);margin-right:auto;}
+.dsh-po-title{font-size:13px;font-weight:600;line-height:1.35;color:var(--dsw-alias-label-primary,CanvasText);margin-right:auto;
+  min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .dsh-po-badge{display:inline-flex;align-items:center;height:22px;padding:0 8px;flex:none;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.2));background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.08));
   font-size:11px;font-weight:500;line-height:1;color:var(--dsw-alias-label-secondary,CanvasText);white-space:nowrap;}
@@ -159,9 +171,44 @@ window.__ModuleLoader__.load({
   color:var(--dsw-alias-label-secondary,CanvasText);font-size:11px;line-height:1.4;padding:2px 5px;cursor:pointer;white-space:nowrap;}
 .dsh-po-inlineBtn:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.14));color:var(--dsw-alias-label-primary,CanvasText);}
 .dsh-po-inlineBtn:disabled{opacity:.45;cursor:default;}
+/* 窄窗口：收紧内边距和按钮组，信息与全部操作保持可见。 */
+.dsh-po-card[data-width="compact"] .dsh-po-head{gap:8px;padding:10px 12px 8px;}
+.dsh-po-card[data-width="compact"] .dsh-po-mark{width:24px;height:24px;}
+.dsh-po-card[data-width="compact"] .dsh-po-mark svg{width:14px;height:14px;}
+.dsh-po-card[data-width="compact"] .dsh-po-commandRow{padding:0 12px 8px;gap:4px 6px;}
+.dsh-po-card[data-width="compact"] .dsh-po-content{padding:0 12px 10px;gap:6px;}
+.dsh-po-card[data-width="compact"] .dsh-po-resultSurface{padding:10px 12px;}
+.dsh-po-card[data-width="compact"] .dsh-po-input{min-height:104px;max-height:200px;}
+.dsh-po-card[data-width="compact"] .dsh-po-foot{padding:8px 12px 10px;gap:6px;}
+.dsh-po-card[data-width="compact"] .dsh-po-footRight{width:100%;margin-left:0;justify-content:flex-end;}
+.dsh-po-card[data-width="compact"] .dsh-po-select{width:100%;max-width:none;}
+.dsh-po-card[data-width="compact"] .dsh-po-btn{padding:0 8px;}
+.dsh-po-card[data-width="tiny"] .dsh-po-head{gap:6px;padding:9px 10px 8px;}
+.dsh-po-card[data-width="tiny"] .dsh-po-mark{display:none;}
+.dsh-po-card[data-width="tiny"] .dsh-po-title{font-size:12.5px;}
+.dsh-po-card[data-width="tiny"] .dsh-po-badge{height:20px;padding:0 7px;font-size:10.5px;}
+.dsh-po-card[data-width="tiny"] .dsh-po-commandRow{padding:0 10px 8px;font-size:11px;}
+.dsh-po-card[data-width="tiny"] .dsh-po-content{padding:0 10px 9px;}
+.dsh-po-card[data-width="tiny"] .dsh-po-resultSurface{padding:10px 11px;}
+.dsh-po-card[data-width="tiny"] .dsh-po-body{font-size:12.5px;line-height:1.6;}
+.dsh-po-card[data-width="tiny"] .dsh-po-input{min-height:92px;padding:10px 11px;font-size:12.5px;}
+.dsh-po-card[data-width="tiny"] .dsh-po-foot{padding:8px 10px 9px;gap:6px;}
+.dsh-po-card[data-width="tiny"] .dsh-po-btn{height:28px;padding:0 7px;gap:4px;font-size:11.5px;}
+.dsh-po-card[data-width="tiny"] .dsh-po-iconBtn.dsh-po-close{width:26px;height:26px;}
+.dsh-po-card[data-width="tiny"] .dsh-po-select{height:28px;font-size:11.5px;}
+/* 矮窗口/上方空间不足：整个卡片纵向滚动，不再为了保住固定操作栏而挤掉正文。 */
+.dsh-po-card[data-height="short"]{overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;}
+.dsh-po-card[data-height="short"] .dsh-po-head{padding-top:9px;padding-bottom:7px;}
+.dsh-po-card[data-height="short"] .dsh-po-content{flex:0 0 auto;overflow:visible;}
+.dsh-po-card[data-height="short"] .dsh-po-resultSurface{flex:none;max-height:none;overflow:visible;}
+.dsh-po-card[data-height="short"] .dsh-po-input{min-height:92px;max-height:min(240px,50vh);}
 @keyframes dsh-po-in{from{opacity:0;transform:translateY(4px);}to{opacity:1;transform:none;}}
 @keyframes dsh-po-spin{to{transform:rotate(360deg);}}
 @media (prefers-reduced-motion:reduce){.dsh-po-card{animation:none;}.dsh-po-spinner{animation:none;}}
+@media (max-width:640px){.dsh-po-legacy .dsh-po-head{padding-left:12px;padding-right:12px;}
+  .dsh-po-legacy .dsh-po-content{padding-left:12px;padding-right:12px;}
+  .dsh-po-legacy .dsh-po-foot{padding-left:12px;padding-right:12px;}
+  .dsh-po-legacy .dsh-po-footRight{width:100%;margin-left:0;justify-content:flex-end;}}
 `;
     let styleNode = null;
     function ensureStyles() {
@@ -185,6 +232,107 @@ window.__ModuleLoader__.load({
       if (typeof styleNode.remove === 'function') styleNode.remove();
       else if (styleNode.parentNode && typeof styleNode.parentNode.removeChild === 'function') styleNode.parentNode.removeChild(styleNode);
       styleNode = null;
+    }
+
+    function clamp(value, min, max) {
+      return Math.min(Math.max(value, min), max);
+    }
+
+    /**
+     * 由输入区锚点矩形和文档视口算卡片位置、上限和布局档位。
+     * 上方不足 220px 时不再压扁在输入区上方，而是退到视口内滚动；正常高度与宽度不受影响。
+     */
+    function computeOverlayGeometry(anchorRect, viewport) {
+      const viewportWidth = Number(viewport && viewport.width);
+      const viewportHeight = Number(viewport && viewport.height);
+      const anchorWidth = Number(anchorRect && anchorRect.width);
+      const anchorTopRaw = Number(anchorRect && anchorRect.top);
+      const anchorLeft = Number(anchorRect && anchorRect.left);
+      if (![viewportWidth, viewportHeight, anchorWidth, anchorTopRaw, anchorLeft].every(Number.isFinite)
+        || viewportWidth <= 0 || viewportHeight <= 0 || anchorWidth <= 0) return null;
+      const margin = Math.min(OVERLAY_MARGIN, viewportWidth / 4, viewportHeight / 4);
+      const width = Math.min(anchorWidth, viewportWidth - margin * 2);
+      if (!(width > 0)) return null;
+      const left = clamp(anchorLeft, margin, viewportWidth - margin - width);
+      const anchorTop = clamp(anchorTopRaw, margin, viewportHeight - margin);
+      const availableAbove = anchorTop - OVERLAY_GAP - margin;
+      const placement = availableAbove >= OVERLAY_MIN_PINNED_HEIGHT ? 'above' : 'overlay';
+      const maxHeight = placement === 'above'
+        ? Math.min(OVERLAY_MAX_HEIGHT, availableAbove)
+        : viewportHeight - margin * 2;
+      if (!(maxHeight > 0)) return null;
+      const widthClass = width < OVERLAY_TINY_WIDTH ? 'tiny' : width < OVERLAY_COMPACT_WIDTH ? 'compact' : 'regular';
+      const heightClass = maxHeight < OVERLAY_SHORT_HEIGHT ? 'short' : 'regular';
+      const geometry = { placement, left, width, maxHeight, widthClass, heightClass };
+      if (placement === 'above') geometry.bottom = viewportHeight - anchorTop + OVERLAY_GAP;
+      else geometry.top = margin;
+      return geometry;
+    }
+
+    function geometryKey(geometry) {
+      return geometry
+        ? [geometry.placement, geometry.left, geometry.width, geometry.maxHeight,
+          geometry.bottom, geometry.top, geometry.widthClass, geometry.heightClass].join('|')
+        : '';
+    }
+
+    /**
+     * 立即量一次锚点，并观察锚点与最近的输入区卡片；返回更新和清理句柄。
+     * 只用标准 props 暴露的锚点与 ResizeObserver，不读取 DSH 内部状态或全局选择器。
+     */
+    function observeOverlayGeometry(anchor, readViewport, onChange) {
+      let disposed = false;
+      const measure = () => {
+        if (disposed) return;
+        onChange(computeOverlayGeometry(anchor.getBoundingClientRect(), readViewport()));
+      };
+      measure();
+      let observer = null;
+      if (typeof ResizeObserver === 'function') {
+        try {
+          observer = new ResizeObserver(measure);
+          observer.observe(anchor);
+          const card = typeof anchor.closest === 'function' ? anchor.closest('[data-composer-card]') : null;
+          if (card && card !== anchor) observer.observe(card);
+        } catch {
+          observer = null;
+        }
+      }
+      return {
+        update: measure,
+        dispose() {
+          disposed = true;
+          if (observer && typeof observer.disconnect === 'function') {
+            try { observer.disconnect(); } catch { /* 观察器已失效 */ }
+          }
+        },
+      };
+    }
+
+    /** 面板打开时跟踪几何；只有位置/尺寸/档位变化才触发重渲染。 */
+    function useOverlayGeometry(anchorRef, active, viewport, sessionId) {
+      const [geometry, setGeometry] = useState(null);
+      const lastKeyRef = useRef('');
+      const viewportWidth = viewport && Number.isFinite(viewport.width) ? viewport.width : 0;
+      const viewportHeight = viewport && Number.isFinite(viewport.height) ? viewport.height : 0;
+      useLayoutEffect(() => {
+        const anchor = anchorRef.current;
+        if (!active || !anchor) {
+          if (lastKeyRef.current !== '') {
+            lastKeyRef.current = '';
+            setGeometry(null);
+          }
+          return undefined;
+        }
+        const observation = observeOverlayGeometry(anchor, () => viewport, (next) => {
+          const key = geometryKey(next);
+          if (key === lastKeyRef.current) return;
+          lastKeyRef.current = key;
+          setGeometry(next);
+        });
+        return () => observation.dispose();
+      }, [active, sessionId, viewportWidth, viewportHeight]);
+      return geometry;
     }
 
     /** 从 ContentBlock 数组提取纯文本。 */
@@ -559,10 +707,23 @@ window.__ModuleLoader__.load({
     }
 
     /** 所有状态共用的卡片外壳：标题、指令标签、内容、操作栏。 */
-    function PanelShell({ sessionId, state, badge, badgeClass, dataState, children, footer }) {
+    function PanelShell({ sessionId, state, badge, badgeClass, dataState, children, footer, layout }) {
       const safeId = String(sessionId || '').replace(/[^A-Za-z0-9_-]/g, '');
+      const floating = Boolean(layout);
+      const cardStyle = floating ? (layout.placement === 'above'
+        ? { left: layout.left, width: layout.width, maxHeight: layout.maxHeight, bottom: layout.bottom }
+        : { left: layout.left, width: layout.width, maxHeight: layout.maxHeight, top: layout.top }) : undefined;
       return h('div', {
-        className: 'dsh-po-card', 'data-prompt-optimizer': dataState,
+        className: floating
+          ? `dsh-po-card dsh-po-floating${layout.portaled ? ' dsh-po-portaled' : ''}`
+          : 'dsh-po-card dsh-po-legacy',
+        'data-prompt-optimizer': dataState,
+        ...(floating ? {
+          'data-placement': layout.placement,
+          'data-width': layout.widthClass,
+          'data-height': layout.heightClass,
+        } : {}),
+        style: cardStyle,
         role: 'group', 'aria-label': '提示词优化',
       },
         h('div', { className: 'dsh-po-head' },
@@ -587,10 +748,10 @@ window.__ModuleLoader__.load({
     }
 
     /** 结果卡片：正文只呈现优化后的提示词，不附解释、对比或建议。 */
-    function ResultPanel({ sessionId, state, inputActions, draft, currentCommandToken, busy }) {
+    function ResultPanel({ sessionId, state, inputActions, draft, currentCommandToken, busy, layout }) {
       const canRollback = state.history.some(item => item.applied && !item.rolledBack);
       return h(PanelShell, {
-        sessionId, state, badge: '已完成', badgeClass: 'dsh-po-badgeSuccess', dataState: 'result',
+        sessionId, state, badge: '已完成', badgeClass: 'dsh-po-badgeSuccess', dataState: 'result', layout,
         footer: h('div', { className: 'dsh-po-foot' },
           h('button', {
             type: 'button', className: 'dsh-po-btn dsh-po-btnPrimary', disabled: busy,
@@ -623,7 +784,7 @@ window.__ModuleLoader__.load({
     }
 
     /** 指定提示词卡片：可输入 / 粘贴或从最近用户消息中选取。 */
-    function SpecifyPanel({ sessionId, state, inputActions, nodes, busy }) {
+    function SpecifyPanel({ sessionId, state, inputActions, nodes, busy, layout }) {
       const [selected, setSelected] = useState('');
       const recent = useMemo(() => {
         const items = [];
@@ -636,7 +797,7 @@ window.__ModuleLoader__.load({
       }, [nodes]);
       const context = useMemo(() => contextOfNodes(nodes), [nodes]);
       return h(PanelShell, {
-        sessionId, state, badge: '指定提示词', badgeClass: 'dsh-po-badgeMuted', dataState: 'specify',
+        sessionId, state, badge: '指定提示词', badgeClass: 'dsh-po-badgeMuted', dataState: 'specify', layout,
         footer: h('div', { className: 'dsh-po-foot' },
           recent.length > 0 ? h('select', {
             className: 'dsh-po-select',
@@ -675,8 +836,8 @@ window.__ModuleLoader__.load({
       );
     }
 
-    // 结果卡片注册一次；所有状态共用标题栏、可选指令标签、内容区和操作栏。
-    function ResultOverlayPanel({ sessionId, inputActions, useChat, useInput }) {
+    /** 所有状态共享的输入区订阅与提交/草稿观察。 */
+    function useOverlayModel({ sessionId, useChat, useInput }) {
       const state = useOptimizerState(sessionId);
       const nodes = useChat(s => s.legacy?.nodes);
       const draft = useInput(s => s.draft);
@@ -692,17 +853,21 @@ window.__ModuleLoader__.load({
         clearPendingSubmit(sessionId);
         clearDraftEdit(sessionId);
       }, [sessionId]);
-      if (state.mode === 'idle') return null;
       const busy = phase === 'adjudicating' || phase === 'submitting' || phase === 'sending';
+      return { state, nodes, draft, currentCommandToken, busy };
+    }
+
+    /** 所有尺寸和输入状态下都把同一张卡片交给对应布局渲染。 */
+    function OverlayCard({ sessionId, inputActions, state, nodes, draft, currentCommandToken, busy, layout }) {
       if (state.mode === 'specify') {
-        return h(SpecifyPanel, { sessionId, state, inputActions, nodes, busy });
+        return h(SpecifyPanel, { sessionId, state, inputActions, nodes, busy, layout });
       }
       if (state.mode === 'done') {
-        return h(ResultPanel, { sessionId, state, inputActions, draft, currentCommandToken, busy });
+        return h(ResultPanel, { sessionId, state, inputActions, draft, currentCommandToken, busy, layout });
       }
       if (state.mode === 'loading') {
         return h(PanelShell, {
-          sessionId, state, badge: '优化中', badgeClass: 'dsh-po-badgeBusy', dataState: 'status',
+          sessionId, state, badge: '优化中', badgeClass: 'dsh-po-badgeBusy', dataState: 'status', layout,
         },
           h('div', { className: 'dsh-po-loading', role: 'status', 'aria-live': 'polite', 'aria-busy': 'true' },
             h('span', { className: 'dsh-po-spinner', 'aria-hidden': 'true' }),
@@ -710,10 +875,80 @@ window.__ModuleLoader__.load({
           ));
       }
       return h(PanelShell, {
-        sessionId, state, badge: '失败', badgeClass: 'dsh-po-badgeError', dataState: 'status',
+        sessionId, state, badge: '失败', badgeClass: 'dsh-po-badgeError', dataState: 'status', layout,
       },
         h('div', { className: 'dsh-po-errorBox', role: 'alert' },
           h(AlertIcon), h('span', null, state.error || '优化请求失败')));
+    }
+
+    /** 与 DSH 的会话布局阶段保持一致：空白会话是居中 hero，其余是停靠的 active 对话。 */
+    function conversationShellPhase(session, conversation) {
+      if (session === undefined || conversation === undefined) return 'blank';
+      const active = (conversation.activeTargets && conversation.activeTargets.size > 0)
+        || (!session.blank && !session.awaitingFirstTurn)
+        || session.running === true;
+      return active ? 'active' : session.promptAttempted ? 'engaging' : 'blank';
+    }
+
+    function isHeroConversationLayout(sessionId, session, conversation, summaryBlank) {
+      const shellPhase = conversationShellPhase(session, conversation);
+      const settling = sessionId !== undefined && shellPhase === 'blank'
+        && session?.openState === 'loading' && summaryBlank !== true;
+      return sessionId !== undefined && !settling && shellPhase === 'blank'
+        && (session?.openState === 'open' || summaryBlank === true);
+    }
+
+    /**
+     * 当前 DSH：在插槽内留下自己的零高锚点，并按会话阶段选择图层。
+     * active 会话的输入区自带合成层；卡片必须 portal 到 body，并排在输入区（z-index:9）之下，
+     * 这样输入区里的 /、@ 候选菜单和命令 popup 始终在卡片之上。
+     * hero 会话的根节点通过 isolation 创建独立层叠上下文，body 里的 portal 永远高于其中的菜单；
+     * 因此 hero 时卡片留在插槽内以 fixed 定位，与菜单共享同一层叠上下文，由菜单自身的 z-index:100 压住卡片。
+     */
+    function PortalOverlayPanel({
+      sessionId, inputActions, useChat, useInput, useDocumentPortal, useDocumentViewport,
+      useSession, useConversation, useSessions,
+    }) {
+      const Portal = useDocumentPortal();
+      const viewport = useDocumentViewport();
+      const session = useSession(s => s);
+      const conversation = useConversation(s => s);
+      const summaryBlank = useSessions(s => s?.byId?.[sessionId]?.blank);
+      const hero = isHeroConversationLayout(sessionId, session, conversation, summaryBlank);
+      const anchorRef = useRef(null);
+      const { state, nodes, draft, currentCommandToken, busy } = useOverlayModel({ sessionId, useChat, useInput });
+      const active = state.mode !== 'idle';
+      const layout = useOverlayGeometry(anchorRef, active, viewport, sessionId);
+      if (!active) return null;
+      const card = layout ? h(OverlayCard, {
+        sessionId, inputActions, state, nodes, draft, currentCommandToken, busy,
+        layout: { ...layout, portaled: !hero },
+      }) : null;
+      return h(React.Fragment, null,
+        h('div', {
+          ref: anchorRef,
+          className: 'dsh-po-anchor',
+          'data-prompt-optimizer': 'anchor',
+          'aria-hidden': 'true',
+        }),
+        hero ? card : (card ? h(Portal, null, card) : null),
+      );
+    }
+
+    /** DSH 未提供文档 portal/视口 hook 时沿用原有的插槽内 CSS 兜底。 */
+    function LegacyOverlayPanel({ sessionId, inputActions, useChat, useInput }) {
+      const model = useOverlayModel({ sessionId, useChat, useInput });
+      if (model.state.mode === 'idle') return null;
+      return h(OverlayCard, { sessionId, inputActions, ...model, layout: null });
+    }
+
+    // 结果卡片注册一次；有标准 portal、视口与会话阶段 props 时按真实布局分层，否则走旧 CSS 布局。
+    function ResultOverlayPanel(props) {
+      const required = ['useDocumentPortal', 'useDocumentViewport', 'useSession', 'useConversation', 'useSessions'];
+      if (required.every(name => typeof props[name] === 'function')) {
+        return h(PortalOverlayPanel, props);
+      }
+      return h(LegacyOverlayPanel, props);
     }
 
     /** 选中聊天文本后的浮动条动作。 */
@@ -802,7 +1037,14 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       /** 只在离线 smoke 中直接验证纯逻辑；运行时不读取。 */
-      __test: { splitLeadingCommand, observeSubmission, observeDraftEdit },
+      __test: {
+        splitLeadingCommand,
+        observeSubmission,
+        observeDraftEdit,
+        computeOverlayGeometry,
+        geometryKey,
+        observeOverlayGeometry,
+      },
       apply(ctx) {
         if (typeof ctx.effect === 'function') {
           ctx.effect(() => {

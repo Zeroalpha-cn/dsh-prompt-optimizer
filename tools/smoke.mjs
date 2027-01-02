@@ -36,6 +36,116 @@ function mark(line) {
   passed += 1;
 }
 
+const plainJson = (value) => JSON.parse(JSON.stringify(value));
+
+/** 仅用于测试 portal 路径的最小 React hooks 运行时（含 layout effect 和受控重渲染）。 */
+function createStatefulReact(bindRef) {
+  const states = [];
+  const effects = [];
+  let cursor = 0;
+  let dirty = false;
+  let pendingLayout = [];
+  const depsChanged = (prev, next) => !prev || !next
+    || prev.length !== next.length || prev.some((value, index) => !Object.is(value, next[index]));
+  const React = {
+    Fragment: 'dsh-po-fragment',
+    createElement(type, props, ...children) {
+      if (typeof type === 'function') return type({ ...(props || {}), children });
+      const node = { type, props: { ...(props || {}), children } };
+      if (node.props.ref && typeof node.props.ref === 'object' && typeof bindRef === 'function') bindRef(node);
+      return node;
+    },
+    useCallback(fn, deps) {
+      const index = cursor++;
+      const prev = states[index];
+      if (prev && !depsChanged(prev.deps, deps)) return prev.value;
+      states[index] = { value: fn, deps };
+      return fn;
+    },
+    useEffect() { cursor += 1; },
+    useMemo(fn, deps) {
+      const index = cursor++;
+      const prev = states[index];
+      if (prev && !depsChanged(prev.deps, deps)) return prev.value;
+      const value = fn();
+      states[index] = { value, deps };
+      return value;
+    },
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      const setState = (value) => {
+        const next = typeof value === 'function' ? value(states[index]) : value;
+        if (Object.is(next, states[index])) return;
+        states[index] = next;
+        dirty = true;
+      };
+      return [states[index], setState];
+    },
+    useSyncExternalStore(_subscribe, getSnapshot) {
+      cursor += 1;
+      return getSnapshot();
+    },
+    useRef(initial) {
+      const index = cursor++;
+      if (!(index in states)) states[index] = { current: initial };
+      return states[index];
+    },
+    useLayoutEffect(fn, deps) {
+      const index = cursor++;
+      const prev = effects[index];
+      if (prev && !depsChanged(prev.deps, deps)) return;
+      const entry = { fn, deps, cleanup: prev?.cleanup, fresh: true };
+      effects[index] = entry;
+      pendingLayout.push(entry);
+    },
+  };
+
+  function render(component, props) {
+    for (let pass = 0; pass < 10; pass += 1) {
+      dirty = false;
+      cursor = 0;
+      pendingLayout = [];
+      const tree = component(props);
+      const layouts = pendingLayout;
+      pendingLayout = [];
+      for (const entry of layouts) {
+        if (!entry.fresh) continue;
+        if (typeof entry.cleanup === 'function') {
+          const previous = entry.cleanup;
+          entry.cleanup = null;
+          previous();
+        }
+        entry.fresh = false;
+        const cleanup = entry.fn();
+        entry.cleanup = typeof cleanup === 'function' ? cleanup : null;
+      }
+      if (!dirty) return tree;
+    }
+    throw new Error('stateful React 测试运行时未能收敛');
+  }
+
+  function unmount() {
+    for (const entry of effects) {
+      if (entry && typeof entry.cleanup === 'function') {
+        const cleanup = entry.cleanup;
+        entry.cleanup = null;
+        cleanup();
+      }
+    }
+  }
+
+  function reset() {
+    states.length = 0;
+    effects.length = 0;
+    cursor = 0;
+    dirty = false;
+    pendingLayout = [];
+  }
+
+  return { React, render, unmount, reset };
+}
+
 console.log('[prompt-optimizer] smoke');
 
 test('系统提示词保留核心约束并偏向实质性改进', () => {
@@ -358,7 +468,18 @@ async function asyncChecks() {
   assert.equal(typeof effects[0], 'function');
   assert.ok(injectedStyle && injectedStyle.textContent.includes('--dsw-alias-bg-overlay'));
   assert.ok(injectedStyle.textContent.includes('.dsh-po-head'));
-  assert.match(injectedStyle.textContent, /\.dsh-po-card\{[^}]*z-index:50/);
+  for (const rule of [
+    '.dsh-po-floating{position:fixed;z-index:50;max-width:none;}',
+    '.dsh-po-portaled{z-index:8;}',
+    '.dsh-po-legacy{position:absolute;bottom:calc(100% + 8px);left:0;right:0;z-index:50;max-width:100%;max-height:min(480px,72vh);}',
+    '.dsh-po-anchor{position:absolute;left:0;right:0;top:0;height:0;pointer-events:none;visibility:hidden;}',
+    '.dsh-po-card[data-width="compact"] .dsh-po-footRight{width:100%;margin-left:0;justify-content:flex-end;}',
+    '.dsh-po-card[data-width="tiny"] .dsh-po-mark{display:none;}',
+    '.dsh-po-card[data-height="short"]{overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;}',
+    '.dsh-po-card[data-height="short"] .dsh-po-resultSurface{flex:none;max-height:none;overflow:visible;}',
+  ]) {
+    assert.ok(injectedStyle.textContent.includes(rule), `缺少响应式规则: ${rule}`);
+  }
   assert.ok(!injectedStyle.textContent.includes('--dsw-alias-bg-l1,'), '不应继续依赖不存在的旧背景变量');
   assert.deepEqual(injected, [
     'conversation.chat.selection-actions',
@@ -374,6 +495,140 @@ async function asyncChecks() {
     '优化面板应排在 DSH 的指令候选菜单和命令 popup 之前',
   );
   mark('  ✓ Client 半边注册 4 个对话内入口');
+
+  // 卡片几何：普通输入区上方、窄宽度、矮高度和空间不足时退入视口的纯计算。
+  const {
+    computeOverlayGeometry,
+    geometryKey: overlayGeometryKey,
+    observeOverlayGeometry: observeGeometry,
+  } = clientModule.__test;
+  const regularGeometry = computeOverlayGeometry(
+    { left: 200, top: 700, width: 800 },
+    { width: 1200, height: 1000 },
+  );
+  assert.deepEqual(plainJson(regularGeometry), {
+    placement: 'above', left: 200, width: 800, maxHeight: 480,
+    widthClass: 'regular', heightClass: 'regular', bottom: 308,
+  });
+  assert.deepEqual(plainJson(computeOverlayGeometry(
+    { left: 450, top: 500, width: 500 },
+    { width: 1280, height: 800 },
+  )), {
+    placement: 'above', left: 450, width: 500, maxHeight: 480,
+    widthClass: 'compact', heightClass: 'regular', bottom: 308,
+  });
+  assert.deepEqual(plainJson(computeOverlayGeometry(
+    { left: 350, top: 300, width: 300 },
+    { width: 720, height: 800 },
+  )), {
+    placement: 'above', left: 350, width: 300, maxHeight: 284,
+    widthClass: 'tiny', heightClass: 'short', bottom: 508,
+  });
+  assert.deepEqual(plainJson(computeOverlayGeometry(
+    { left: 400, top: 190, width: 560 },
+    { width: 1366, height: 768 },
+  )), {
+    placement: 'overlay', left: 400, width: 560, maxHeight: 752,
+    widthClass: 'regular', heightClass: 'regular', top: 8,
+  });
+  assert.deepEqual(plainJson(computeOverlayGeometry(
+    { left: 10, top: 350, width: 400 },
+    { width: 320, height: 700 },
+  )), {
+    placement: 'above', left: 8, width: 304, maxHeight: 334,
+    widthClass: 'tiny', heightClass: 'regular', bottom: 358,
+  });
+  assert.deepEqual(plainJson(computeOverlayGeometry(
+    { left: 900, top: 500, width: 300 },
+    { width: 1000, height: 800 },
+  )), {
+    placement: 'above', left: 692, width: 300, maxHeight: 480,
+    widthClass: 'tiny', heightClass: 'regular', bottom: 308,
+  });
+  assert.deepEqual(plainJson(computeOverlayGeometry(
+    { left: 100, top: 100, width: 500 },
+    { width: 800, height: 240 },
+  )), {
+    placement: 'overlay', left: 100, width: 500, maxHeight: 224,
+    widthClass: 'compact', heightClass: 'short', top: 8,
+  });
+  for (const [width, widthClass] of [[560, 'regular'], [559, 'compact'], [340, 'compact'], [339, 'tiny']]) {
+    assert.equal(
+      computeOverlayGeometry({ left: 100, top: 700, width }, { width: 1200, height: 1000 }).widthClass,
+      widthClass,
+      `宽度 ${width} 应使用 ${widthClass} 布局`,
+    );
+  }
+  const heightBoundaryRegular = computeOverlayGeometry({ left: 100, top: 316, width: 600 }, { width: 1000, height: 1000 });
+  assert.equal(heightBoundaryRegular.maxHeight, 300);
+  assert.equal(heightBoundaryRegular.heightClass, 'regular');
+  const heightBoundaryShort = computeOverlayGeometry({ left: 100, top: 315, width: 600 }, { width: 1000, height: 1000 });
+  assert.equal(heightBoundaryShort.maxHeight, 299);
+  assert.equal(heightBoundaryShort.heightClass, 'short');
+  const aboveFloor = computeOverlayGeometry({ left: 100, top: 236, width: 560 }, { width: 1000, height: 900 });
+  assert.equal(aboveFloor.placement, 'above');
+  assert.equal(aboveFloor.maxHeight, 220);
+  assert.equal(aboveFloor.heightClass, 'short');
+  assert.equal(aboveFloor.bottom, 672);
+  const belowFloor = computeOverlayGeometry({ left: 100, top: 235, width: 560 }, { width: 1000, height: 900 });
+  assert.equal(belowFloor.placement, 'overlay');
+  assert.equal(belowFloor.maxHeight, 884);
+  assert.equal(belowFloor.top, 8);
+  assert.equal('bottom' in belowFloor, false);
+  assert.equal(computeOverlayGeometry(null, { width: 1000, height: 800 }), null);
+  assert.equal(computeOverlayGeometry({ left: 0, top: 10, width: 0 }, { width: 1000, height: 800 }), null);
+  assert.equal(computeOverlayGeometry({ left: 0, top: 10, width: 500 }, { width: 0, height: 800 }), null);
+  assert.equal(overlayGeometryKey(regularGeometry), overlayGeometryKey({ ...regularGeometry }));
+  assert.notEqual(overlayGeometryKey({ ...regularGeometry, left: 601 }), overlayGeometryKey(regularGeometry));
+  mark('  ✓ 卡片几何覆盖宽/窄/矮/极小视口、空间不足回退与边界');
+
+  // 观察器：首次立即量一次，输入区或卡片尺寸变化时重算，销毁后不再回调。
+  const observedResize = [];
+  let resizeCallback = null;
+  class FakeResizeObserver {
+    constructor(callback) { resizeCallback = callback; this.targets = []; this.disconnected = false; observedResize.push(this); }
+    observe(target) { this.targets.push(target); }
+    disconnect() { this.disconnected = true; }
+  }
+  const previousResizeObserver = sandbox.ResizeObserver;
+  sandbox.ResizeObserver = FakeResizeObserver;
+  try {
+    let measuredViewport = { width: 1200, height: 1000 };
+    let measuredRect = { left: 200, top: 700, width: 800 };
+    const composerCard = { kind: 'composer-card' };
+    const anchorNode = {
+      getBoundingClientRect: () => ({ ...measuredRect }),
+      closest: (selector) => selector === '[data-composer-card]' ? composerCard : null,
+    };
+    const observedChanges = [];
+    const observation = observeGeometry(anchorNode, () => measuredViewport, (next) => observedChanges.push(next));
+    assert.equal(observedChanges.length, 1);
+    assert.deepEqual(plainJson(observedChanges[0]), plainJson(regularGeometry));
+    assert.equal(observedResize[0].targets.length, 2);
+    assert.equal(observedResize[0].targets[0], anchorNode);
+    assert.equal(observedResize[0].targets[1], composerCard, '应同时观察锚点和最近的输入区卡片');
+    measuredRect = { left: 450, top: 500, width: 500 };
+    measuredViewport = { width: 1280, height: 800 };
+    resizeCallback();
+    assert.equal(observedChanges.length, 2);
+    assert.equal(observedChanges[1].widthClass, 'compact');
+    assert.equal(observedChanges[1].bottom, 308);
+    measuredRect = { left: 300, top: 120, width: 300 };
+    measuredViewport = { width: 720, height: 300 };
+    resizeCallback();
+    assert.equal(observedChanges.length, 3);
+    assert.equal(observedChanges[2].placement, 'overlay');
+    assert.equal(observedChanges[2].heightClass, 'short');
+    assert.equal(observedChanges[2].top, 8);
+    observation.dispose();
+    assert.equal(observedResize[0].disconnected, true, '关闭观察后应断开 ResizeObserver');
+    resizeCallback();
+    assert.equal(observedChanges.length, 3, '销毁后的观察回调不得继续更新');
+  } finally {
+    if (previousResizeObserver === undefined) delete sandbox.ResizeObserver;
+    else sandbox.ResizeObserver = previousResizeObserver;
+  }
+  mark('  ✓ ResizeObserver 观察锚点与输入区，尺寸变化重算，销毁后停止');
 
   // 输入区入口：纯图标圆钮（D3 准星刻度），无可见文字。
   const composer = registrations.find(r => r.options.name === 'conversation.input.left').component;
@@ -455,7 +710,6 @@ async function asyncChecks() {
     || n.props?.title === label
   ));
   const wait = () => new Promise(resolveTick => setTimeout(resolveTick, 20));
-  const plainJson = (value) => JSON.parse(JSON.stringify(value));
   let tree = renderOverlay();
   let flat = flatten(tree);
   const buttons = flat.filter(n => n.type === 'button');
@@ -747,6 +1001,193 @@ async function asyncChecks() {
   observeDraftEdit('specify-edit', '待优化提示词 /', 'specify');
   assert.equal(overlay(specifyEdit.props), null, '指定提示词状态也应支持继续输入关闭');
   mark('  ✓ 指定提示词状态同样支持继续输入关闭');
+
+  // 标准 Portal/视口 hook 可用时：卡片脱离输入区，锚点零高，随锚点和窗口重算。
+  const portalRegistrations = [];
+  const portalCtx = {
+    effect(fn) { fn(); return () => {}; },
+    slots: {
+      inject: (key, fn) => fn(),
+      register: (options, component) => {
+        portalRegistrations.push({ options, component });
+        return () => {};
+      },
+    },
+  };
+  const portalObservers = [];
+  class TrackedResizeObserver {
+    constructor(callback) {
+      this.callback = callback;
+      this.targets = [];
+      this.disconnected = false;
+      portalObservers.push(this);
+    }
+    observe(target) { this.targets.push(target); }
+    disconnect() { this.disconnected = true; }
+  }
+  const previousTrackedResizeObserver = sandbox.ResizeObserver;
+  sandbox.ResizeObserver = TrackedResizeObserver;
+  try {
+    let portalRect = { left: 200, top: 700, width: 800 };
+    const portalComposer = { kind: 'portal-composer' };
+    const portalAnchor = {
+      getBoundingClientRect: () => ({ ...portalRect }),
+      closest: (selector) => selector === '[data-composer-card]' ? portalComposer : null,
+    };
+    const portalViewport = { width: 1200, height: 1000 };
+    const hookRuntime = createStatefulReact(node => {
+      if (node.type === 'div' && node.props.className === 'dsh-po-anchor') {
+        node.props.ref.current = portalAnchor;
+      }
+    });
+    let portalCalls = 0;
+    let viewportCalls = 0;
+    function TestPortal({ children }) {
+      return { type: 'dsh-po-test-portal', props: { children } };
+    }
+    const portalModule = plugin.factory(() => hookRuntime.React);
+    portalModule.apply(portalCtx);
+    assert.equal(portalRegistrations.length, 4);
+    const portalAction = portalRegistrations.find(r => r.options.name === 'conversation.chat.user-actions').component;
+    const portalOverlay = portalRegistrations.find(r => r.options.name === 'conversation.input.overlay').component;
+    const portalInput = makeInput('portal-adapt', '写一份摘要');
+    const portalActionTree = portalAction({
+      ...portalInput.props,
+      sessionId: 'portal-adapt',
+      messageId: 'm1',
+      useChat: (selector) => selector({
+        legacy: {
+          nodes: [{ kind: 'user', messageId: 'm1', content: [{ type: 'text', text: '写一份摘要' }] }],
+        },
+      }),
+    });
+    assert.ok(portalActionTree);
+    portalActionTree.props.onClick();
+    await wait();
+    // userAction 直接调用 useMemo；清掉其临时 hook 槽，避免干扰接下来的组件渲染。
+    hookRuntime.reset();
+    const portalProps = {
+      ...portalInput.props,
+      sessionId: 'portal-adapt',
+      messageId: 'm1',
+      useDocumentPortal: () => { portalCalls++; return TestPortal; },
+      useDocumentViewport: () => { viewportCalls++; return portalViewport; },
+      useSession: selector => selector({
+        blank: false, awaitingFirstTurn: false, running: false, promptAttempted: true, openState: 'open',
+      }),
+      useConversation: selector => selector({ activeTargets: new Set(['main']) }),
+      useSessions: selector => selector({ byId: { 'portal-adapt': { blank: false } } }),
+    };
+    let portalTree = hookRuntime.render(portalOverlay, portalProps);
+    assert.ok(portalCalls > 0 && viewportCalls > 0, '应使用插件宿主提供的 Portal 和视口 hook');
+    const portalRootChildren = portalTree.props.children;
+    assert.equal(portalRootChildren.length, 2);
+    const anchorElement = portalRootChildren[0];
+    assert.equal(anchorElement.type, 'div');
+    assert.equal(anchorElement.props.className, 'dsh-po-anchor');
+    assert.equal(anchorElement.props['data-prompt-optimizer'], 'anchor');
+    assert.equal(anchorElement.props['aria-hidden'], 'true');
+    assert.equal(
+      flatten(anchorElement).some(n => n.props?.className?.includes('dsh-po-card')),
+      false,
+      '输入区锚点内不得再渲染卡片',
+    );
+    const portalElement = portalRootChildren[1];
+    assert.equal(portalElement.type, 'dsh-po-test-portal');
+    const findPortalCard = (tree) => flatten(tree).find(n => (
+      typeof n.props?.className === 'string' && n.props.className.includes('dsh-po-card')
+    ));
+    let portalCard = findPortalCard(portalElement);
+    assert.ok(portalCard, '卡片应通过宿主 Portal 渲染');
+    assert.ok(portalCard.props.className.includes('dsh-po-floating'));
+    assert.ok(portalCard.props.className.includes('dsh-po-portaled'), '停靠输入区的卡片应压在输入区合成层之下');
+    assert.equal(portalCard.props['data-prompt-optimizer'], 'result');
+    assert.equal(portalCard.props['data-placement'], 'above');
+    assert.equal(portalCard.props['data-width'], 'regular');
+    assert.equal(portalCard.props['data-height'], 'regular');
+    assert.deepEqual(plainJson(portalCard.props.style), {
+      left: 200, width: 800, maxHeight: 480, bottom: 308,
+    });
+    assert.equal(portalObservers.length, 1);
+    assert.equal(portalObservers[0].targets.length, 2);
+    assert.equal(portalObservers[0].targets[0], portalAnchor);
+    assert.equal(portalObservers[0].targets[1], portalComposer);
+
+    // 同一个面板内锚点变窄、窗口变宽：旧观察器释放，卡片重新定位。
+    const firstPortalObserver = portalObservers[0];
+    portalRect = { left: 450, top: 500, width: 500 };
+    portalViewport.width = 1280;
+    portalViewport.height = 800;
+    firstPortalObserver.callback();
+    portalTree = hookRuntime.render(portalOverlay, portalProps);
+    portalCard = findPortalCard(portalTree);
+    assert.equal(portalCard.props['data-width'], 'compact');
+    assert.deepEqual(plainJson(portalCard.props.style), {
+      left: 450, width: 500, maxHeight: 480, bottom: 308,
+    });
+    assert.equal(firstPortalObserver.disconnected, true, '重算后旧 ResizeObserver 应释放');
+    assert.equal(portalObservers.length, 2);
+
+    // 窗口又矮又窄：上方空间不足 220px，切换到视口内浮层并允许滚动。
+    const secondPortalObserver = portalObservers[1];
+    portalRect = { left: 300, top: 120, width: 300 };
+    portalViewport.width = 720;
+    portalViewport.height = 300;
+    secondPortalObserver.callback();
+    portalTree = hookRuntime.render(portalOverlay, portalProps);
+    portalCard = findPortalCard(portalTree);
+    assert.equal(portalCard.props['data-placement'], 'overlay');
+    assert.equal(portalCard.props['data-width'], 'tiny');
+    assert.equal(portalCard.props['data-height'], 'short');
+    assert.deepEqual(plainJson(portalCard.props.style), {
+      left: 300, width: 300, maxHeight: 284, top: 8,
+    });
+    assert.equal(secondPortalObserver.disconnected, true);
+    // 空白会话是 hero 布局：DSH 根节点隔离层叠上下文，卡片不能 portal 到 body，否则会盖住 / 菜单。
+    const heroProps = {
+      ...portalProps,
+      useSession: selector => selector({
+        blank: true, awaitingFirstTurn: true, running: false, promptAttempted: false, openState: 'open',
+      }),
+      useConversation: selector => selector({ activeTargets: new Set() }),
+      useSessions: selector => selector({ byId: { 'portal-adapt': { blank: true } } }),
+    };
+    const heroTree = hookRuntime.render(portalOverlay, heroProps);
+    const heroChildren = heroTree.props.children;
+    assert.equal(heroChildren.length, 2);
+    assert.equal(heroChildren[1].type, 'div', 'hero 会话应在插槽内直接渲染面板，而不是经过文档 Portal');
+    assert.ok(heroChildren[1].props.className.includes('dsh-po-floating'));
+    assert.ok(!heroChildren[1].props.className.includes('dsh-po-portaled'), 'hero 卡片留在 composer 的层叠上下文中，由菜单 z-index 压住');
+    assert.equal(heroChildren[1].props['data-placement'], 'overlay');
+    assert.deepEqual(plainJson(heroChildren[1].props.style), {
+      left: 300, width: 300, maxHeight: 284, top: 8,
+    });
+    const lastPortalObserver = portalObservers[2];
+    const observerCountBeforeUnmount = portalObservers.length;
+    hookRuntime.unmount();
+    assert.equal(lastPortalObserver.disconnected, true, '关闭面板后必须断开最后一次观察');
+
+    // 空闲或无会话时不建立观察，也不通过 Portal 渲染空卡片。
+    const idleRuntime = createStatefulReact();
+    let idlePortalCalls = 0;
+    const idleTree = idleRuntime.render(portalOverlay, {
+      ...portalInput.props,
+      sessionId: 'portal-idle',
+      messageId: 'm1',
+      useDocumentPortal: () => { idlePortalCalls++; return TestPortal; },
+      useDocumentViewport: () => ({ width: 1200, height: 900 }),
+      useSession: portalProps.useSession,
+      useConversation: portalProps.useConversation,
+      useSessions: portalProps.useSessions,
+    });
+    assert.ok(idlePortalCalls > 0);
+    assert.equal(idleTree, null);
+    assert.equal(portalObservers.length, observerCountBeforeUnmount, '关闭后的面板不应建立尺寸观察');
+    mark('  ✓ 标准 Portal/视口 hook 下卡片脱离输入区并随锚点/窗口重算，空闲和销毁时停观察');
+  } finally {
+    if (previousTrackedResizeObserver === undefined) delete sandbox.ResizeObserver;
+    else sandbox.ResizeObserver = previousTrackedResizeObserver;
+  }
 }
 
 await asyncChecks();
