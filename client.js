@@ -28,7 +28,8 @@ window.__ModuleLoader__.load({
     const OVERLAY_GAP = 8;
     const OVERLAY_MARGIN = 8;
     const OVERLAY_MAX_HEIGHT = 480;
-    const OVERLAY_MIN_PINNED_HEIGHT = 220;
+    const OVERLAY_MIN_ANCHORED_HEIGHT = 168;
+    const OVERLAY_MIN_TINY_ANCHORED_HEIGHT = 200;
     const OVERLAY_SHORT_HEIGHT = 300;
     const OVERLAY_COMPACT_WIDTH = 560;
     const OVERLAY_TINY_WIDTH = 340;
@@ -92,6 +93,7 @@ window.__ModuleLoader__.load({
 .dsh-po-legacy{position:absolute;bottom:calc(100% + 8px);left:0;right:0;z-index:50;max-width:100%;max-height:min(480px,72vh);}
 .dsh-po-floating{position:fixed;z-index:50;max-width:none;}
 .dsh-po-portaled{z-index:8;}
+.dsh-po-floating[data-placement="overlay"]{z-index:50;}
 .dsh-po-anchor{position:absolute;left:0;right:0;top:0;height:0;pointer-events:none;visibility:hidden;}
 .dsh-po-head{display:flex;align-items:center;gap:10px;padding:12px 14px 10px;flex:none;}
 .dsh-po-mark{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;flex:none;
@@ -196,12 +198,12 @@ window.__ModuleLoader__.load({
 .dsh-po-card[data-width="tiny"] .dsh-po-btn{height:28px;padding:0 7px;gap:4px;font-size:11.5px;}
 .dsh-po-card[data-width="tiny"] .dsh-po-iconBtn.dsh-po-close{width:26px;height:26px;}
 .dsh-po-card[data-width="tiny"] .dsh-po-select{height:28px;font-size:11.5px;}
-/* 矮窗口/上方空间不足：整个卡片纵向滚动，不再为了保住固定操作栏而挤掉正文。 */
-.dsh-po-card[data-height="short"]{overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;}
+/* 矮窗口/上方空间不足：标题与底部操作行固定，只让中间内容内部滚动。 */
+.dsh-po-card[data-height="short"]{overflow:hidden;}
 .dsh-po-card[data-height="short"] .dsh-po-head{padding-top:9px;padding-bottom:7px;}
-.dsh-po-card[data-height="short"] .dsh-po-content{flex:0 0 auto;overflow:visible;}
+.dsh-po-card[data-height="short"] .dsh-po-content{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;}
 .dsh-po-card[data-height="short"] .dsh-po-resultSurface{flex:none;max-height:none;overflow:visible;}
-.dsh-po-card[data-height="short"] .dsh-po-input{min-height:92px;max-height:min(240px,50vh);}
+.dsh-po-card[data-height="short"] .dsh-po-input{min-height:92px;max-height:min(240px,40vh);}
 @keyframes dsh-po-in{from{opacity:0;transform:translateY(4px);}to{opacity:1;transform:none;}}
 @keyframes dsh-po-spin{to{transform:rotate(360deg);}}
 @media (prefers-reduced-motion:reduce){.dsh-po-card{animation:none;}.dsh-po-spinner{animation:none;}}
@@ -238,11 +240,34 @@ window.__ModuleLoader__.load({
       return Math.min(Math.max(value, min), max);
     }
 
+    /** 输入卡片上方若有可见的待办任务栏，把它的顶边作为面板的可用空间下边界。 */
+    function overlayCeilingTop(anchor, anchorRect) {
+      const anchorTop = Number(anchorRect && anchorRect.top);
+      if (!Number.isFinite(anchorTop) || !anchor || typeof anchor.closest !== 'function') return anchorTop;
+      let seat = null;
+      try { seat = anchor.closest('[data-composer-seat]'); } catch { return anchorTop; }
+      if (!seat || typeof seat.querySelectorAll !== 'function') return anchorTop;
+      let panels;
+      try { panels = seat.querySelectorAll('[data-testid="todo-panel"]'); } catch { return anchorTop; }
+      let ceiling = anchorTop;
+      for (const panel of panels || []) {
+        if (!panel || typeof panel.getBoundingClientRect !== 'function') continue;
+        let rect;
+        try { rect = panel.getBoundingClientRect(); } catch { continue; }
+        const top = Number(rect && rect.top);
+        const height = Number(rect && rect.height);
+        const width = Number(rect && rect.width);
+        if (![top, height, width].every(Number.isFinite) || height <= 0 || width <= 0) continue;
+        if (top < anchorTop && top < ceiling) ceiling = top;
+      }
+      return ceiling;
+    }
+
     /**
-     * 由输入区锚点矩形和文档视口算卡片位置、上限和布局档位。
-     * 上方不足 220px 时不再压扁在输入区上方，而是退到视口内滚动；正常高度与宽度不受影响。
+     * 由输入区锚点矩形、任务栏顶边和文档视口算卡片位置、上限和布局档位。
+     * 面板优先贴在任务栏/输入卡片上方；上方不足固定高度门槛时退到视口内滚动。
      */
-    function computeOverlayGeometry(anchorRect, viewport) {
+    function computeOverlayGeometry(anchorRect, viewport, ceilingTop) {
       const viewportWidth = Number(viewport && viewport.width);
       const viewportHeight = Number(viewport && viewport.height);
       const anchorWidth = Number(anchorRect && anchorRect.width);
@@ -254,14 +279,17 @@ window.__ModuleLoader__.load({
       const width = Math.min(anchorWidth, viewportWidth - margin * 2);
       if (!(width > 0)) return null;
       const left = clamp(anchorLeft, margin, viewportWidth - margin - width);
-      const anchorTop = clamp(anchorTopRaw, margin, viewportHeight - margin);
+      const ceiling = Number(ceilingTop);
+      const boundary = Number.isFinite(ceiling) && ceiling < anchorTopRaw ? ceiling : anchorTopRaw;
+      const anchorTop = clamp(boundary, margin, viewportHeight - margin);
       const availableAbove = anchorTop - OVERLAY_GAP - margin;
-      const placement = availableAbove >= OVERLAY_MIN_PINNED_HEIGHT ? 'above' : 'overlay';
+      const widthClass = width < OVERLAY_TINY_WIDTH ? 'tiny' : width < OVERLAY_COMPACT_WIDTH ? 'compact' : 'regular';
+      const pinnedMin = widthClass === 'tiny' ? OVERLAY_MIN_TINY_ANCHORED_HEIGHT : OVERLAY_MIN_ANCHORED_HEIGHT;
+      const placement = availableAbove >= pinnedMin ? 'above' : 'overlay';
       const maxHeight = placement === 'above'
         ? Math.min(OVERLAY_MAX_HEIGHT, availableAbove)
         : viewportHeight - margin * 2;
       if (!(maxHeight > 0)) return null;
-      const widthClass = width < OVERLAY_TINY_WIDTH ? 'tiny' : width < OVERLAY_COMPACT_WIDTH ? 'compact' : 'regular';
       const heightClass = maxHeight < OVERLAY_SHORT_HEIGHT ? 'short' : 'regular';
       const geometry = { placement, left, width, maxHeight, widthClass, heightClass };
       if (placement === 'above') geometry.bottom = viewportHeight - anchorTop + OVERLAY_GAP;
@@ -277,14 +305,15 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 立即量一次锚点，并观察锚点与最近的输入区卡片；返回更新和清理句柄。
-     * 只用标准 props 暴露的锚点与 ResizeObserver，不读取 DSH 内部状态或全局选择器。
+     * 立即量一次锚点，并观察锚点、输入卡片与整个输入区；返回更新和清理句柄。
+     * 只用锚点与 ResizeObserver，并在锚点所在输入区读取任务条的公开 DOM 标记，不读取 DSH 内部状态或使用全局选择器。
      */
     function observeOverlayGeometry(anchor, readViewport, onChange) {
       let disposed = false;
       const measure = () => {
         if (disposed) return;
-        onChange(computeOverlayGeometry(anchor.getBoundingClientRect(), readViewport()));
+        const anchorRect = anchor.getBoundingClientRect();
+        onChange(computeOverlayGeometry(anchorRect, readViewport(), overlayCeilingTop(anchor, anchorRect)));
       };
       measure();
       let observer = null;
@@ -294,6 +323,8 @@ window.__ModuleLoader__.load({
           observer.observe(anchor);
           const card = typeof anchor.closest === 'function' ? anchor.closest('[data-composer-card]') : null;
           if (card && card !== anchor) observer.observe(card);
+          const seat = typeof anchor.closest === 'function' ? anchor.closest('[data-composer-seat]') : null;
+          if (seat && seat !== anchor && seat !== card) observer.observe(seat);
         } catch {
           observer = null;
         }
@@ -1042,6 +1073,7 @@ window.__ModuleLoader__.load({
         observeSubmission,
         observeDraftEdit,
         computeOverlayGeometry,
+        overlayCeilingTop,
         geometryKey,
         observeOverlayGeometry,
       },

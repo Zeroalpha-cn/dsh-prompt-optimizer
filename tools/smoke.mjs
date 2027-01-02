@@ -471,12 +471,15 @@ async function asyncChecks() {
   for (const rule of [
     '.dsh-po-floating{position:fixed;z-index:50;max-width:none;}',
     '.dsh-po-portaled{z-index:8;}',
+    '.dsh-po-floating[data-placement="overlay"]{z-index:50;}',
     '.dsh-po-legacy{position:absolute;bottom:calc(100% + 8px);left:0;right:0;z-index:50;max-width:100%;max-height:min(480px,72vh);}',
     '.dsh-po-anchor{position:absolute;left:0;right:0;top:0;height:0;pointer-events:none;visibility:hidden;}',
     '.dsh-po-card[data-width="compact"] .dsh-po-footRight{width:100%;margin-left:0;justify-content:flex-end;}',
     '.dsh-po-card[data-width="tiny"] .dsh-po-mark{display:none;}',
-    '.dsh-po-card[data-height="short"]{overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;}',
+    '.dsh-po-card[data-height="short"]{overflow:hidden;}',
+    '.dsh-po-card[data-height="short"] .dsh-po-content{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;}',
     '.dsh-po-card[data-height="short"] .dsh-po-resultSurface{flex:none;max-height:none;overflow:visible;}',
+    '.dsh-po-card[data-height="short"] .dsh-po-input{min-height:92px;max-height:min(240px,40vh);}',
   ]) {
     assert.ok(injectedStyle.textContent.includes(rule), `缺少响应式规则: ${rule}`);
   }
@@ -500,6 +503,7 @@ async function asyncChecks() {
   const {
     computeOverlayGeometry,
     geometryKey: overlayGeometryKey,
+    overlayCeilingTop,
     observeOverlayGeometry: observeGeometry,
   } = clientModule.__test;
   const regularGeometry = computeOverlayGeometry(
@@ -526,6 +530,13 @@ async function asyncChecks() {
   });
   assert.deepEqual(plainJson(computeOverlayGeometry(
     { left: 400, top: 190, width: 560 },
+    { width: 1366, height: 768 },
+  )), {
+    placement: 'above', left: 400, width: 560, maxHeight: 174,
+    widthClass: 'regular', heightClass: 'short', bottom: 586,
+  });
+  assert.deepEqual(plainJson(computeOverlayGeometry(
+    { left: 400, top: 181, width: 560 },
     { width: 1366, height: 768 },
   )), {
     placement: 'overlay', left: 400, width: 560, maxHeight: 752,
@@ -565,16 +576,66 @@ async function asyncChecks() {
   const heightBoundaryShort = computeOverlayGeometry({ left: 100, top: 315, width: 600 }, { width: 1000, height: 1000 });
   assert.equal(heightBoundaryShort.maxHeight, 299);
   assert.equal(heightBoundaryShort.heightClass, 'short');
-  const aboveFloor = computeOverlayGeometry({ left: 100, top: 236, width: 560 }, { width: 1000, height: 900 });
+  const aboveFloor = computeOverlayGeometry({ left: 100, top: 184, width: 560 }, { width: 1000, height: 900 });
   assert.equal(aboveFloor.placement, 'above');
-  assert.equal(aboveFloor.maxHeight, 220);
+  assert.equal(aboveFloor.maxHeight, 168);
   assert.equal(aboveFloor.heightClass, 'short');
-  assert.equal(aboveFloor.bottom, 672);
-  const belowFloor = computeOverlayGeometry({ left: 100, top: 235, width: 560 }, { width: 1000, height: 900 });
+  assert.equal(aboveFloor.bottom, 724);
+  const belowFloor = computeOverlayGeometry({ left: 100, top: 183, width: 560 }, { width: 1000, height: 900 });
   assert.equal(belowFloor.placement, 'overlay');
   assert.equal(belowFloor.maxHeight, 884);
   assert.equal(belowFloor.top, 8);
   assert.equal('bottom' in belowFloor, false);
+  const tinyAboveFloor = computeOverlayGeometry({ left: 100, top: 216, width: 300 }, { width: 1000, height: 900 });
+  assert.equal(tinyAboveFloor.placement, 'above');
+  assert.equal(tinyAboveFloor.maxHeight, 200);
+  assert.equal(tinyAboveFloor.heightClass, 'short');
+  assert.equal(tinyAboveFloor.bottom, 692);
+  const tinyBelowFloor = computeOverlayGeometry({ left: 100, top: 215, width: 300 }, { width: 1000, height: 900 });
+  assert.equal(tinyBelowFloor.placement, 'overlay');
+  assert.equal(tinyBelowFloor.widthClass, 'tiny');
+  assert.equal(tinyBelowFloor.top, 8);
+
+  // 任务栏在输入区上方：面板底边贴着任务栏顶边让出 8px，任务栏变高或消失后同一面板重新计算。
+  const taskRowGeometry = computeOverlayGeometry(
+    { left: 200, top: 700, width: 800 },
+    { width: 1200, height: 1000 },
+    650,
+  );
+  assert.deepEqual(plainJson(taskRowGeometry), {
+    placement: 'above', left: 200, width: 800, maxHeight: 480,
+    widthClass: 'regular', heightClass: 'regular', bottom: 358,
+  });
+  const expandedTaskRow = computeOverlayGeometry(
+    { left: 200, top: 700, width: 800 },
+    { width: 1200, height: 1000 },
+    280,
+  );
+  assert.equal(expandedTaskRow.bottom, 728);
+  assert.equal(expandedTaskRow.maxHeight, 264);
+  assert.equal(expandedTaskRow.heightClass, 'short');
+  const taskRowLeavesNoRoom = computeOverlayGeometry(
+    { left: 200, top: 700, width: 800 },
+    { width: 1200, height: 1000 },
+    180,
+  );
+  assert.equal(taskRowLeavesNoRoom.placement, 'overlay');
+  assert.equal(taskRowLeavesNoRoom.top, 8);
+  assert.equal(taskRowLeavesNoRoom.maxHeight, 984);
+  const invalidCeiling = computeOverlayGeometry(
+    { left: 200, top: 700, width: 800 },
+    { width: 1200, height: 1000 },
+    Number.NaN,
+  );
+  assert.deepEqual(plainJson(invalidCeiling), plainJson(regularGeometry));
+  const ceilingBelowAnchor = computeOverlayGeometry(
+    { left: 200, top: 700, width: 800 },
+    { width: 1200, height: 1000 },
+    900,
+  );
+  assert.deepEqual(plainJson(ceilingBelowAnchor), plainJson(regularGeometry));
+  assert.equal(overlayCeilingTop(null, { top: 100 }), 100, '缺少锚点时用输入区顶边作为兜底');
+  assert.equal(overlayCeilingTop({}, { top: 100 }), 100, '缺少 DOM 测量接口时安全回退');
   assert.equal(computeOverlayGeometry(null, { width: 1000, height: 800 }), null);
   assert.equal(computeOverlayGeometry({ left: 0, top: 10, width: 0 }, { width: 1000, height: 800 }), null);
   assert.equal(computeOverlayGeometry({ left: 0, top: 10, width: 500 }, { width: 0, height: 800 }), null);
@@ -582,7 +643,7 @@ async function asyncChecks() {
   assert.notEqual(overlayGeometryKey({ ...regularGeometry, left: 601 }), overlayGeometryKey(regularGeometry));
   mark('  ✓ 卡片几何覆盖宽/窄/矮/极小视口、空间不足回退与边界');
 
-  // 观察器：首次立即量一次，输入区或卡片尺寸变化时重算，销毁后不再回调。
+  // 观察器：首次立即量一次；输入区、任务栏高度/显隐或视口变化时重算，销毁后不再回调。
   const observedResize = [];
   let resizeCallback = null;
   class FakeResizeObserver {
@@ -595,40 +656,75 @@ async function asyncChecks() {
   try {
     let measuredViewport = { width: 1200, height: 1000 };
     let measuredRect = { left: 200, top: 700, width: 800 };
+    let todoPanels = [];
     const composerCard = { kind: 'composer-card' };
+    const composerSeat = {
+      kind: 'composer-seat',
+      querySelectorAll: (selector) => selector === '[data-testid="todo-panel"]' ? todoPanels : [],
+    };
     const anchorNode = {
       getBoundingClientRect: () => ({ ...measuredRect }),
-      closest: (selector) => selector === '[data-composer-card]' ? composerCard : null,
+      closest: (selector) => selector === '[data-composer-card]'
+        ? composerCard
+        : selector === '[data-composer-seat]' ? composerSeat : null,
     };
     const observedChanges = [];
     const observation = observeGeometry(anchorNode, () => measuredViewport, (next) => observedChanges.push(next));
     assert.equal(observedChanges.length, 1);
     assert.deepEqual(plainJson(observedChanges[0]), plainJson(regularGeometry));
-    assert.equal(observedResize[0].targets.length, 2);
+    assert.equal(observedResize[0].targets.length, 3);
     assert.equal(observedResize[0].targets[0], anchorNode);
     assert.equal(observedResize[0].targets[1], composerCard, '应同时观察锚点和最近的输入区卡片');
+    assert.equal(observedResize[0].targets[2], composerSeat, '应观察输入区整体，任务栏出现/消失会改变它的大小');
+
+    todoPanels = [{ getBoundingClientRect: () => ({ top: 650, width: 800, height: 38 }) }];
+    resizeCallback();
+    assert.equal(observedChanges.length, 2);
+    assert.deepEqual(plainJson(observedChanges[1]), {
+      placement: 'above', left: 200, width: 800, maxHeight: 480,
+      widthClass: 'regular', heightClass: 'regular', bottom: 358,
+    });
+    todoPanels = [{ getBoundingClientRect: () => ({ top: 280, width: 800, height: 224 }) }];
+    resizeCallback();
+    assert.equal(observedChanges.length, 3);
+    assert.equal(observedChanges[2].bottom, 728);
+    assert.equal(observedChanges[2].maxHeight, 264);
+    assert.equal(observedChanges[2].heightClass, 'short');
+    todoPanels = [{ getBoundingClientRect: () => ({ top: 650, width: 800, height: 38 }) }];
+    resizeCallback();
+    assert.equal(observedChanges.length, 4);
+    assert.equal(observedChanges[3].bottom, 358, '任务栏收起后应重新让出空间');
+    todoPanels = [{ getBoundingClientRect: () => ({ top: 100, width: 800, height: 0 }) }];
+    resizeCallback();
+    assert.equal(observedChanges.length, 5);
+    assert.deepEqual(plainJson(observedChanges[4]), plainJson(regularGeometry), '高度为 0 的隐藏任务栏不占空间');
+    todoPanels = [];
+    resizeCallback();
+    assert.equal(observedChanges.length, 6);
+    assert.deepEqual(plainJson(observedChanges[5]), plainJson(regularGeometry), '任务栏消失后应回到原几何');
+
     measuredRect = { left: 450, top: 500, width: 500 };
     measuredViewport = { width: 1280, height: 800 };
     resizeCallback();
-    assert.equal(observedChanges.length, 2);
-    assert.equal(observedChanges[1].widthClass, 'compact');
-    assert.equal(observedChanges[1].bottom, 308);
+    assert.equal(observedChanges.length, 7);
+    assert.equal(observedChanges[6].widthClass, 'compact');
+    assert.equal(observedChanges[6].bottom, 308);
     measuredRect = { left: 300, top: 120, width: 300 };
     measuredViewport = { width: 720, height: 300 };
     resizeCallback();
-    assert.equal(observedChanges.length, 3);
-    assert.equal(observedChanges[2].placement, 'overlay');
-    assert.equal(observedChanges[2].heightClass, 'short');
-    assert.equal(observedChanges[2].top, 8);
+    assert.equal(observedChanges.length, 8);
+    assert.equal(observedChanges[7].placement, 'overlay');
+    assert.equal(observedChanges[7].heightClass, 'short');
+    assert.equal(observedChanges[7].top, 8);
     observation.dispose();
     assert.equal(observedResize[0].disconnected, true, '关闭观察后应断开 ResizeObserver');
     resizeCallback();
-    assert.equal(observedChanges.length, 3, '销毁后的观察回调不得继续更新');
+    assert.equal(observedChanges.length, 8, '销毁后的观察回调不得继续更新');
   } finally {
     if (previousResizeObserver === undefined) delete sandbox.ResizeObserver;
     else sandbox.ResizeObserver = previousResizeObserver;
   }
-  mark('  ✓ ResizeObserver 观察锚点与输入区，尺寸变化重算，销毁后停止');
+  mark('  ✓ ResizeObserver 观察锚点、输入卡片与输入区；任务栏显隐/展开/收起、窗口缩放均重算，销毁后停止');
 
   // 输入区入口：纯图标圆钮（D3 准星刻度），无可见文字。
   const composer = registrations.find(r => r.options.name === 'conversation.input.left').component;
@@ -1029,10 +1125,20 @@ async function asyncChecks() {
   sandbox.ResizeObserver = TrackedResizeObserver;
   try {
     let portalRect = { left: 200, top: 700, width: 800 };
+    let portalTodoRect = null;
     const portalComposer = { kind: 'portal-composer' };
+    const portalTodo = { getBoundingClientRect: () => ({ ...portalTodoRect }) };
+    const portalSeat = {
+      kind: 'portal-seat',
+      querySelectorAll: (selector) => selector === '[data-testid="todo-panel"]' && portalTodoRect
+        ? [portalTodo]
+        : [],
+    };
     const portalAnchor = {
       getBoundingClientRect: () => ({ ...portalRect }),
-      closest: (selector) => selector === '[data-composer-card]' ? portalComposer : null,
+      closest: (selector) => selector === '[data-composer-card]'
+        ? portalComposer
+        : selector === '[data-composer-seat]' ? portalSeat : null,
     };
     const portalViewport = { width: 1200, height: 1000 };
     const hookRuntime = createStatefulReact(node => {
@@ -1109,9 +1215,53 @@ async function asyncChecks() {
       left: 200, width: 800, maxHeight: 480, bottom: 308,
     });
     assert.equal(portalObservers.length, 1);
-    assert.equal(portalObservers[0].targets.length, 2);
+    assert.equal(portalObservers[0].targets.length, 3);
     assert.equal(portalObservers[0].targets[0], portalAnchor);
     assert.equal(portalObservers[0].targets[1], portalComposer);
+    assert.equal(portalObservers[0].targets[2], portalSeat);
+
+    // 同一面板不关闭：任务栏出现、展开、收起和消失，卡片底边跟随其顶边让出 8px，不改变窗口。
+    portalTodoRect = { top: 650, left: 200, width: 800, height: 38 };
+    portalObservers[0].callback();
+    portalTree = hookRuntime.render(portalOverlay, portalProps);
+    portalCard = findPortalCard(portalTree);
+    assert.equal(portalCard.props['data-placement'], 'above');
+    assert.equal(portalCard.props['data-height'], 'regular');
+    assert.deepEqual(plainJson(portalCard.props.style), {
+      left: 200, width: 800, maxHeight: 480, bottom: 358,
+    });
+    portalTodoRect = { top: 280, left: 200, width: 800, height: 224 };
+    portalObservers[0].callback();
+    portalTree = hookRuntime.render(portalOverlay, portalProps);
+    portalCard = findPortalCard(portalTree);
+    assert.equal(portalCard.props['data-height'], 'short', '任务栏展开后应改用内部滚动布局');
+    assert.deepEqual(plainJson(portalCard.props.style), {
+      left: 200, width: 800, maxHeight: 264, bottom: 728,
+    });
+    portalTodoRect = { top: 650, left: 200, width: 800, height: 38 };
+    portalObservers[0].callback();
+    portalTree = hookRuntime.render(portalOverlay, portalProps);
+    portalCard = findPortalCard(portalTree);
+    assert.equal(portalCard.props['data-height'], 'regular');
+    assert.deepEqual(plainJson(portalCard.props.style), {
+      left: 200, width: 800, maxHeight: 480, bottom: 358,
+    }, '任务栏收起后同一面板自动回位');
+    assert.equal(portalObservers.length, 1, '任务栏变化不应重新创建观察器');
+    assert.equal(portalObservers[0].disconnected, false);
+    portalTodoRect = { top: 100, left: 200, width: 800, height: 0 };
+    portalObservers[0].callback();
+    portalTree = hookRuntime.render(portalOverlay, portalProps);
+    portalCard = findPortalCard(portalTree);
+    assert.deepEqual(plainJson(portalCard.props.style), {
+      left: 200, width: 800, maxHeight: 480, bottom: 308,
+    }, '任务栏隐藏（高度 0）时释放空间');
+    portalTodoRect = null;
+    portalObservers[0].callback();
+    portalTree = hookRuntime.render(portalOverlay, portalProps);
+    portalCard = findPortalCard(portalTree);
+    assert.deepEqual(plainJson(portalCard.props.style), {
+      left: 200, width: 800, maxHeight: 480, bottom: 308,
+    }, '任务栏卸载后回到最初位置');
 
     // 同一个面板内锚点变窄、窗口变宽：旧观察器释放，卡片重新定位。
     const firstPortalObserver = portalObservers[0];
@@ -1128,7 +1278,7 @@ async function asyncChecks() {
     assert.equal(firstPortalObserver.disconnected, true, '重算后旧 ResizeObserver 应释放');
     assert.equal(portalObservers.length, 2);
 
-    // 窗口又矮又窄：上方空间不足 220px，切换到视口内浮层并允许滚动。
+    // 窗口又矮又窄：上方可用高度低于门槛，切换到视口内浮层并允许滚动。
     const secondPortalObserver = portalObservers[1];
     portalRect = { left: 300, top: 120, width: 300 };
     portalViewport.width = 720;
@@ -1183,7 +1333,7 @@ async function asyncChecks() {
     assert.ok(idlePortalCalls > 0);
     assert.equal(idleTree, null);
     assert.equal(portalObservers.length, observerCountBeforeUnmount, '关闭后的面板不应建立尺寸观察');
-    mark('  ✓ 标准 Portal/视口 hook 下卡片脱离输入区并随锚点/窗口重算，空闲和销毁时停观察');
+    mark('  ✓ 标准 Portal/视口 hook 下卡片随锚点/窗口重算；任务栏出现、展开、收起、消失均自动适应；空闲和销毁时停观察');
   } finally {
     if (previousTrackedResizeObserver === undefined) delete sandbox.ResizeObserver;
     else sandbox.ResizeObserver = previousTrackedResizeObserver;
